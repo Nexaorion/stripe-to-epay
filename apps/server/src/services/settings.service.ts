@@ -1,0 +1,164 @@
+import { eq } from 'drizzle-orm';
+import type { SiteSettingsInput, StripeSettingsInput } from '@stripe-to-epay/shared';
+import { getDb } from '../db/index.js';
+import { systemSettings } from '../db/schema.js';
+import { getEnv } from '../env.js';
+import { decryptSecret, encryptSecret, maskSecret } from '../lib/crypto.js';
+
+const STRIPE_KEY = 'stripe_settings';
+const SITE_KEY = 'site_settings';
+
+export type StoredStripeSettings = StripeSettingsInput;
+
+export function getDefaultStripeSettings(): StoredStripeSettings {
+  const env = getEnv();
+  const mode = env.stripeMode ?? 'test';
+  return {
+    mode,
+    testPublishableKey: mode === 'test' ? (env.stripePublishableKey ?? '') : '',
+    testSecretKey: mode === 'test' ? (env.stripeSecretKey ?? '') : '',
+    testWebhookSecret: mode === 'test' ? (env.stripeWebhookSecret ?? '') : '',
+    livePublishableKey: mode === 'live' ? (env.stripePublishableKey ?? '') : '',
+    liveSecretKey: mode === 'live' ? (env.stripeSecretKey ?? '') : '',
+    liveWebhookSecret: mode === 'live' ? (env.stripeWebhookSecret ?? '') : '',
+    inputCurrency: 'cny',
+    settlementCurrency: 'usd',
+    exchangeRateMode: 'auto',
+    fixedExchangeRate: 0.14,
+    rateMarkupPercent: 0,
+    adaptivePricingEnabled: true,
+    defaultPmcId: null,
+    excludedPaymentMethodTypes: [],
+    expressCheckoutEnabled: true,
+    billingAddressCollection: 'auto',
+    automaticTaxEnabled: false,
+    statementDescriptorSuffix: null,
+    appearanceTheme: 'stripe',
+    accentColor: '#0f172a',
+  };
+}
+
+export function getDefaultSiteSettings(): SiteSettingsInput {
+  const env = getEnv();
+  return {
+    siteName: env.rpName || 'Stripe Epay Gateway',
+    publicUrl: env.publicUrl,
+    orderExpireMinutes: 30,
+    feeLineItemDefaultLabel: '交易手续费',
+  };
+}
+
+function decryptField(val: string | undefined): string {
+  if (!val) return '';
+  if (!val.startsWith('enc:')) return val;
+  return decryptSecret(val.slice(4));
+}
+
+function encryptField(val: string | undefined): string {
+  if (!val) return '';
+  return `enc:${encryptSecret(val)}`;
+}
+
+export async function getStripeSettings(): Promise<StoredStripeSettings> {
+  const db = getDb();
+  const defaults = getDefaultStripeSettings();
+  const [row] = await db.select().from(systemSettings).where(eq(systemSettings.key, STRIPE_KEY));
+  if (!row) return defaults;
+
+  const raw = row.valueJson as Partial<StoredStripeSettings>;
+  return {
+    ...defaults,
+    ...raw,
+    testSecretKey: decryptField(raw.testSecretKey) || defaults.testSecretKey,
+    testWebhookSecret: decryptField(raw.testWebhookSecret) || defaults.testWebhookSecret,
+    liveSecretKey: decryptField(raw.liveSecretKey) || defaults.liveSecretKey,
+    liveWebhookSecret: decryptField(raw.liveWebhookSecret) || defaults.liveWebhookSecret,
+  };
+}
+
+export async function saveStripeSettings(input: StripeSettingsInput): Promise<StoredStripeSettings> {
+  const db = getDb();
+  const existing = await getStripeSettings();
+
+  const resolveSecret = (incoming: string | undefined, current: string | undefined) => {
+    if (incoming === undefined || incoming === '' || incoming.includes('••••')) {
+      return current ?? '';
+    }
+    return incoming.trim();
+  };
+
+  const merged: StoredStripeSettings = {
+    ...existing,
+    ...input,
+    testSecretKey: resolveSecret(input.testSecretKey, existing.testSecretKey),
+    testWebhookSecret: resolveSecret(input.testWebhookSecret, existing.testWebhookSecret),
+    liveSecretKey: resolveSecret(input.liveSecretKey, existing.liveSecretKey),
+    liveWebhookSecret: resolveSecret(input.liveWebhookSecret, existing.liveWebhookSecret),
+  };
+
+  const stored = {
+    ...merged,
+    testSecretKey: encryptField(merged.testSecretKey),
+    testWebhookSecret: encryptField(merged.testWebhookSecret),
+    liveSecretKey: encryptField(merged.liveSecretKey),
+    liveWebhookSecret: encryptField(merged.liveWebhookSecret),
+  };
+
+  await db
+    .insert(systemSettings)
+    .values({ key: STRIPE_KEY, valueJson: stored, encrypted: true, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: systemSettings.key,
+      set: { valueJson: stored, encrypted: true, updatedAt: new Date() },
+    });
+
+  return merged;
+}
+
+export function sanitizeStripeSettingsForClient(settings: StoredStripeSettings) {
+  return {
+    ...settings,
+    testSecretKey: maskSecret(settings.testSecretKey),
+    testWebhookSecret: maskSecret(settings.testWebhookSecret),
+    liveSecretKey: maskSecret(settings.liveSecretKey),
+    liveWebhookSecret: maskSecret(settings.liveWebhookSecret),
+    hasTestSecretKey: Boolean(settings.testSecretKey),
+    hasTestWebhookSecret: Boolean(settings.testWebhookSecret),
+    hasLiveSecretKey: Boolean(settings.liveSecretKey),
+    hasLiveWebhookSecret: Boolean(settings.liveWebhookSecret),
+  };
+}
+
+export function getActiveStripeCredentials(settings: StoredStripeSettings) {
+  const isLive = settings.mode === 'live';
+  return {
+    mode: settings.mode,
+    publishableKey: (isLive ? settings.livePublishableKey : settings.testPublishableKey) ?? '',
+    secretKey: (isLive ? settings.liveSecretKey : settings.testSecretKey) ?? '',
+    webhookSecret: (isLive ? settings.liveWebhookSecret : settings.testWebhookSecret) ?? '',
+  };
+}
+
+export async function getSiteSettings(): Promise<SiteSettingsInput> {
+  const db = getDb();
+  const defaults = getDefaultSiteSettings();
+  const [row] = await db.select().from(systemSettings).where(eq(systemSettings.key, SITE_KEY));
+  if (!row) return defaults;
+  return { ...defaults, ...(row.valueJson as Partial<SiteSettingsInput>) };
+}
+
+export async function saveSiteSettings(input: SiteSettingsInput): Promise<SiteSettingsInput> {
+  const db = getDb();
+  const normalized: SiteSettingsInput = {
+    ...input,
+    publicUrl: input.publicUrl.replace(/\/+$/, ''),
+  };
+  await db
+    .insert(systemSettings)
+    .values({ key: SITE_KEY, valueJson: normalized, encrypted: false, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: systemSettings.key,
+      set: { valueJson: normalized, encrypted: false, updatedAt: new Date() },
+    });
+  return normalized;
+}
