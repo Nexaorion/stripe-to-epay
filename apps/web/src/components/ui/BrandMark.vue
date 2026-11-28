@@ -1,24 +1,69 @@
 <script setup lang="ts">
-withDefaults(
+import { computed, ref, watch } from 'vue';
+import { useSiteBranding } from '../../composables/useSiteBranding';
+
+const props = withDefaults(
   defineProps<{
     size?: 'sm' | 'md' | 'lg';
+    /** Pass a string to preview a specific icon URL, null to force the default icon, or omit to follow site settings. */
+    iconUrl?: string | null;
+    /** Force light or dark fallback badge colors when rendering inside a fixed-theme preview card. */
+    surface?: 'auto' | 'light' | 'dark';
   }>(),
   {
     size: 'md',
+    iconUrl: undefined,
+    surface: 'auto',
   },
 );
+
+const { activeIconUrl } = useSiteBranding();
+const imgFailed = ref(false);
+
+const resolvedIconUrl = computed(() => {
+  if (props.iconUrl !== undefined) {
+    return (props.iconUrl ?? '').trim();
+  }
+  return activeIconUrl.value.trim();
+});
+
+watch(resolvedIconUrl, () => {
+  imgFailed.value = false;
+});
+
+const sizeClass = computed(() =>
+  props.size === 'sm'
+    ? 'w-7.5 h-7.5 rounded-lg'
+    : props.size === 'lg'
+      ? 'w-10 h-10 rounded-xl'
+      : 'w-8 h-8 rounded-lg',
+);
+
+const fallbackSurfaceClass = computed(() => {
+  if (props.surface === 'light') return 'bg-zinc-900 text-white';
+  if (props.surface === 'dark') return 'bg-zinc-100 text-zinc-950';
+  return 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950';
+});
 </script>
 
 <template>
   <div
-    class="shrink-0 grid place-items-center bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950"
-    :class="
-      size === 'sm'
-        ? 'w-7.5 h-7.5 rounded-lg'
-        : size === 'lg'
-          ? 'w-10 h-10 rounded-xl'
-          : 'w-8 h-8 rounded-lg'
-    "
+    v-if="resolvedIconUrl && !imgFailed"
+    class="shrink-0 grid place-items-center overflow-hidden"
+    :class="sizeClass"
+    aria-hidden="true"
+  >
+    <img
+      :src="resolvedIconUrl"
+      alt=""
+      class="w-full h-full object-contain block"
+      @error="imgFailed = true"
+    />
+  </div>
+  <div
+    v-else
+    class="shrink-0 grid place-items-center"
+    :class="[sizeClass, fallbackSurfaceClass]"
     aria-hidden="true"
   >
     <svg

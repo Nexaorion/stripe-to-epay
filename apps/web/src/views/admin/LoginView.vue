@@ -5,14 +5,16 @@ import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api/client';
 import BrandMark from '../../components/ui/BrandMark.vue';
+import { useSiteBranding } from '../../composables/useSiteBranding';
 import { useTheme } from '../../composables/useTheme';
 import { setAuthState } from '../../router';
 
 const route = useRoute();
 const router = useRouter();
 const { isDark, toggleTheme } = useTheme();
+const { branding } = useSiteBranding();
 
-const siteName = ref('Stripe Epay Gateway');
+const siteName = computed(() => branding.value.siteName || 'Stripe Epay Gateway');
 const hasPasskeys = ref(false);
 const digits = ref<string[]>([]);
 const loading = ref(false);
@@ -95,7 +97,9 @@ async function loginWithPasskey() {
 onMounted(async () => {
   try {
     const res = await api.get<{ siteName: string; hasPasskeys: boolean }>('/api/admin/auth/status');
-    siteName.value = res.siteName;
+    if (res.siteName) {
+      branding.value.siteName = res.siteName;
+    }
     hasPasskeys.value = res.hasPasskeys;
   } catch {
     // Keep defaults.

@@ -15,14 +15,22 @@ function applyTheme(dark: boolean) {
 export function initTheme() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
+  const media = window.matchMedia?.('(prefers-color-scheme: dark)');
   const saved = localStorage.getItem(STORAGE_KEY);
   const dark =
     saved === 'dark'
       ? true
       : saved === 'light'
         ? false
-        : window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+        : media?.matches ?? false;
   applyTheme(dark);
+
+  media?.addEventListener?.('change', (ev) => {
+    const currentSaved = localStorage.getItem(STORAGE_KEY);
+    if (currentSaved !== 'dark' && currentSaved !== 'light') {
+      applyTheme(ev.matches);
+    }
+  });
 }
 
 export function useTheme() {

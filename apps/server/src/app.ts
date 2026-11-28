@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
+import type { PublicSiteBranding } from '@stripe-to-epay/shared';
 import { Hono } from 'hono';
 import { securityHeadersMiddleware } from './middleware/csp.js';
 import { adminAuthRoutes } from './routes/admin/auth.routes.js';
@@ -13,7 +14,41 @@ import { adminStripeRoutes } from './routes/admin/stripe.routes.js';
 import { cashierRoutes } from './routes/cashier.routes.js';
 import { epayV1Routes } from './routes/epay-v1.routes.js';
 import { epayV2Routes } from './routes/epay-v2.routes.js';
+import { siteRoutes } from './routes/site.routes.js';
 import { webhookRoutes } from './routes/webhook.routes.js';
+import { buildPublicSiteBranding, getSiteSettings } from './services/settings.service.js';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function injectSiteBrandingHtml(html: string, branding: PublicSiteBranding): string {
+  const effectiveTitle = branding.siteTitle || branding.siteName || 'Stripe Epay Gateway';
+  let result = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(effectiveTitle)}</title>`);
+
+  const light = branding.iconLightUrl.trim();
+  const dark = branding.iconDarkUrl.trim();
+  if (light && dark) {
+    const iconLinks = [
+      `<link rel="icon" href="${escapeHtml(light)}" media="(prefers-color-scheme: light)" />`,
+      `<link rel="icon" href="${escapeHtml(dark)}" media="(prefers-color-scheme: dark)" />`,
+    ].join('\n    ');
+    result = result.replace(/<link\s+rel="icon"[^>]*\/?>/i, () => iconLinks);
+  } else if (light || dark) {
+    const single = light || dark;
+    result = result.replace(
+      /<link\s+rel="icon"[^>]*\/?>/i,
+      () => `<link rel="icon" href="${escapeHtml(single)}" />`,
+    );
+  }
+
+  return result;
+}
 
 export function createApp(options?: { staticDir?: string }) {
   const app = new Hono();
@@ -25,6 +60,7 @@ export function createApp(options?: { staticDir?: string }) {
   // Built-in sink for admin test orders so simulate-order notifications succeed cleanly.
   app.all('/api/test-notify-sink', (c) => c.text('success'));
 
+  app.route('/', siteRoutes);
   app.route('/', epayV1Routes);
   app.route('/', epayV2Routes);
   app.route('/', cashierRoutes);
@@ -45,12 +81,18 @@ export function createApp(options?: { staticDir?: string }) {
     app.use('/favicon.svg', serveStatic({ root: relRoot }));
 
     const indexHtmlPath = path.join(absRoot, 'index.html');
-    app.get('*', (c) => {
+    app.get('*', async (c) => {
       if (c.req.path.startsWith('/api/')) {
         return c.json({ error: 'Not Found' }, 404);
       }
       if (fs.existsSync(indexHtmlPath)) {
-        return c.html(fs.readFileSync(indexHtmlPath, 'utf8'));
+        const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+        try {
+          const site = await getSiteSettings();
+          return c.html(injectSiteBrandingHtml(rawHtml, buildPublicSiteBranding(site)));
+        } catch {
+          return c.html(rawHtml);
+        }
       }
       return c.text('Frontend build not found', 404);
     });

@@ -3,10 +3,12 @@ import {
   startRegistration,
   type PublicKeyCredentialCreationOptionsJSON,
 } from '@simplewebauthn/browser';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { SiteSettingsInput } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
+import { useSiteBranding } from '../../composables/useSiteBranding';
 import { useToast } from '../../composables/useToast';
+import BrandMark from '../../components/ui/BrandMark.vue';
 import FieldLabel from '../../components/ui/FieldLabel.vue';
 import UiDialog from '../../components/ui/UiDialog.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
@@ -34,6 +36,7 @@ interface MerchantBrief {
 }
 
 const toast = useToast();
+const { refreshSiteBranding } = useSiteBranding();
 const passkeys = ref<PasskeyItem[]>([]);
 const sessions = ref<SessionItem[]>([]);
 const merchants = ref<MerchantBrief[]>([]);
@@ -46,11 +49,109 @@ const qrUri = ref('');
 
 const siteForm = ref<SiteSettingsInput>({
   siteName: 'Stripe Epay Gateway',
+  siteTitle: '',
+  siteIconLight: '',
+  siteIconDark: '',
   publicUrl: 'http://localhost:3000',
   orderExpireMinutes: 30,
   feeLineItemDefaultLabel: '交易手续费',
 });
 const savingSite = ref(false);
+const lightFileInput = ref<HTMLInputElement | null>(null);
+const darkFileInput = ref<HTMLInputElement | null>(null);
+
+const MAX_ICON_FILE_BYTES = 512 * 1024;
+const ALLOWED_ICON_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
+
+const previewTitle = computed(
+  () => siteForm.value.siteTitle.trim() || siteForm.value.siteName.trim() || 'Stripe Epay Gateway',
+);
+const previewLightIcon = computed(() => siteForm.value.siteIconLight.trim() || siteForm.value.siteIconDark.trim() || null);
+const previewDarkIcon = computed(() => siteForm.value.siteIconDark.trim() || siteForm.value.siteIconLight.trim() || null);
+
+function isDataIconUrl(value: string): boolean {
+  return value.trim().startsWith('data:image/');
+}
+
+function describeDataIcon(value: string): string {
+  const match = /^data:image\/([a-z0-9.+-]+);base64,(.+)$/i.exec(value.trim());
+  if (!match) return '已上传本地图片';
+  const rawSubtype = match[1]!.toLowerCase();
+  const label =
+    rawSubtype === 'svg+xml'
+      ? 'SVG'
+      : rawSubtype === 'x-icon' || rawSubtype === 'vnd.microsoft.icon'
+        ? 'ICO'
+        : rawSubtype.toUpperCase();
+  const approxKb = Math.max(1, Math.round((match[2]!.length * 3) / 4 / 1024));
+  return `${label} · 约 ${approxKb} KB`;
+}
+
+function triggerIconUpload(mode: 'light' | 'dark') {
+  if (mode === 'light') {
+    lightFileInput.value?.click();
+  } else {
+    darkFileInput.value?.click();
+  }
+}
+
+function handleIconFileChange(mode: 'light' | 'dark', ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+
+  if (file.size > MAX_ICON_FILE_BYTES) {
+    toast.error('图标文件不能超过 512 KB');
+    return;
+  }
+
+  let mimeType = file.type;
+  if (!mimeType && file.name.toLowerCase().endsWith('.ico')) {
+    mimeType = 'image/x-icon';
+  }
+  if (!ALLOWED_ICON_MIMES.has(mimeType)) {
+    toast.error('仅支持 PNG、SVG、WebP、ICO、JPEG 或 GIF 格式图片');
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    let result = typeof reader.result === 'string' ? reader.result : '';
+    if (!result) {
+      toast.error('读取图标文件失败');
+      return;
+    }
+    if (result.startsWith('data:application/octet-stream;base64,') && mimeType) {
+      result = `data:${mimeType};base64,${result.slice('data:application/octet-stream;base64,'.length)}`;
+    }
+    if (mode === 'light') {
+      siteForm.value.siteIconLight = result;
+    } else {
+      siteForm.value.siteIconDark = result;
+    }
+  };
+  reader.onerror = () => {
+    toast.error('读取图标文件失败');
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearIcon(mode: 'light' | 'dark') {
+  if (mode === 'light') {
+    siteForm.value.siteIconLight = '';
+  } else {
+    siteForm.value.siteIconDark = '';
+  }
+}
 
 const simForm = ref({
   merchantId: '',
@@ -71,7 +172,12 @@ async function load() {
     ]);
     passkeys.value = pk;
     sessions.value = sess;
-    siteForm.value = site;
+    siteForm.value = {
+      ...site,
+      siteTitle: site.siteTitle ?? '',
+      siteIconLight: site.siteIconLight ?? '',
+      siteIconDark: site.siteIconDark ?? '',
+    };
     merchants.value = mList;
     if (!simForm.value.merchantId && mList[0]) {
       simForm.value.merchantId = mList[0].id;
@@ -136,7 +242,14 @@ async function revokeSession(id: string) {
 async function saveSite() {
   savingSite.value = true;
   try {
-    await api.put('/api/admin/settings/site', siteForm.value);
+    const saved = await api.put<SiteSettingsInput>('/api/admin/settings/site', siteForm.value);
+    siteForm.value = {
+      ...saved,
+      siteTitle: saved.siteTitle ?? '',
+      siteIconLight: saved.siteIconLight ?? '',
+      siteIconDark: saved.siteIconDark ?? '',
+    };
+    await refreshSiteBranding();
     toast.success('站点设置已保存');
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '保存失败');
@@ -208,10 +321,150 @@ onMounted(load);
       <div class="card-surface p-5 space-y-4">
         <h2 class="text-sm font-semibold">站点设置</h2>
         <div class="space-y-3">
-          <div>
-            <FieldLabel label="网关名称" />
-            <input v-model="siteForm.siteName" type="text" class="input-base" />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <FieldLabel label="网关名称" tip="显示在后台侧边栏、收银台顶部及验证器账户名称中。" />
+              <input v-model="siteForm.siteName" type="text" maxlength="60" class="input-base" />
+            </div>
+            <div>
+              <FieldLabel label="网站标题" tip="自定义浏览器标签页标题，留空时默认使用网关名称。" />
+              <input
+                v-model="siteForm.siteTitle"
+                type="text"
+                maxlength="80"
+                :placeholder="siteForm.siteName || 'Stripe Epay Gateway'"
+                class="input-base"
+              />
+            </div>
           </div>
+
+          <div>
+            <FieldLabel
+              label="网站图标（日间 / 暗黑）"
+              tip="可分别上传不超过 512KB 的 PNG/SVG/WebP/ICO/JPEG 图片或填写图标 URL；留空使用默认图标，仅设置其一时自动共用。"
+            />
+            <input
+              ref="lightFileInput"
+              type="file"
+              accept="image/png,image/svg+xml,image/webp,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/gif,.ico,.svg,.png,.webp,.jpg,.jpeg,.gif"
+              class="hidden"
+              @change="handleIconFileChange('light', $event)"
+            />
+            <input
+              ref="darkFileInput"
+              type="file"
+              accept="image/png,image/svg+xml,image/webp,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/gif,.ico,.svg,.png,.webp,.jpg,.jpeg,.gif"
+              class="hidden"
+              @change="handleIconFileChange('dark', $event)"
+            />
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-200">
+                    <span class="i-lucide-sun text-3.5 text-amber-500" />
+                    <span>日间图标</span>
+                  </span>
+                  <button
+                    v-if="siteForm.siteIconLight"
+                    type="button"
+                    class="text-xs text-zinc-400 hover:text-red-500 bg-transparent border-0 p-0 cursor-pointer transition"
+                    @click="clearIcon('light')"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+
+                <div class="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 flex items-center gap-2 text-zinc-900">
+                  <BrandMark size="sm" :icon-url="previewLightIcon" surface="light" />
+                  <span class="text-xs font-medium truncate flex-1">{{ previewTitle }}</span>
+                </div>
+
+                <div v-if="isDataIconUrl(siteForm.siteIconLight)" class="flex items-center justify-between gap-2">
+                  <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    已上传（{{ describeDataIcon(siteForm.siteIconLight) }}）
+                  </span>
+                  <button
+                    type="button"
+                    class="btn-secondary h-8 px-2.5 text-xs shrink-0"
+                    @click="triggerIconUpload('light')"
+                  >
+                    <span class="i-lucide-upload text-3.5" />
+                    <span>更换</span>
+                  </button>
+                </div>
+                <div v-else class="flex items-center gap-1.5">
+                  <input
+                    v-model="siteForm.siteIconLight"
+                    type="text"
+                    placeholder="https://... 或 /icon-light.svg"
+                    class="input-base h-8 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    class="btn-secondary h-8 px-2.5 text-xs shrink-0"
+                    @click="triggerIconUpload('light')"
+                  >
+                    <span class="i-lucide-upload text-3.5" />
+                    <span>上传</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-200">
+                    <span class="i-lucide-moon text-3.5 text-indigo-400" />
+                    <span>暗黑图标</span>
+                  </span>
+                  <button
+                    v-if="siteForm.siteIconDark"
+                    type="button"
+                    class="text-xs text-zinc-400 hover:text-red-500 bg-transparent border-0 p-0 cursor-pointer transition"
+                    @click="clearIcon('dark')"
+                  >
+                    恢复默认
+                  </button>
+                </div>
+
+                <div class="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 flex items-center gap-2 text-zinc-100">
+                  <BrandMark size="sm" :icon-url="previewDarkIcon" surface="dark" />
+                  <span class="text-xs font-medium truncate flex-1">{{ previewTitle }}</span>
+                </div>
+
+                <div v-if="isDataIconUrl(siteForm.siteIconDark)" class="flex items-center justify-between gap-2">
+                  <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                    已上传（{{ describeDataIcon(siteForm.siteIconDark) }}）
+                  </span>
+                  <button
+                    type="button"
+                    class="btn-secondary h-8 px-2.5 text-xs shrink-0"
+                    @click="triggerIconUpload('dark')"
+                  >
+                    <span class="i-lucide-upload text-3.5" />
+                    <span>更换</span>
+                  </button>
+                </div>
+                <div v-else class="flex items-center gap-1.5">
+                  <input
+                    v-model="siteForm.siteIconDark"
+                    type="text"
+                    placeholder="https://... 或 /icon-dark.svg"
+                    class="input-base h-8 text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    class="btn-secondary h-8 px-2.5 text-xs shrink-0"
+                    @click="triggerIconUpload('dark')"
+                  >
+                    <span class="i-lucide-upload text-3.5" />
+                    <span>上传</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div>
             <FieldLabel
               label="公网访问地址"

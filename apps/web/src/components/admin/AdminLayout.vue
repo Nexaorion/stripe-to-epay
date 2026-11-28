@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../../api/client';
 import BrandMark from '../ui/BrandMark.vue';
+import { useSiteBranding } from '../../composables/useSiteBranding';
 import { useTheme } from '../../composables/useTheme';
 import { setAuthState } from '../../router';
 
 const route = useRoute();
 const router = useRouter();
 const { isDark, toggleTheme } = useTheme();
-const siteName = ref('Stripe Epay');
+const { branding } = useSiteBranding();
+const siteName = computed(() => branding.value.siteName || 'Stripe Epay');
 const mobileNavOpen = ref(false);
 
 const navItems = [
@@ -27,15 +29,6 @@ async function logout() {
   setAuthState(false);
   await router.replace('/admin/login');
 }
-
-onMounted(async () => {
-  try {
-    const me = await api.get<{ siteName: string }>('/api/admin/auth/me');
-    siteName.value = me.siteName;
-  } catch {
-    // Handled by router guard.
-  }
-});
 </script>
 
 <template>

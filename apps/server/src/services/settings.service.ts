@@ -1,9 +1,9 @@
 import { eq } from 'drizzle-orm';
-import type { SiteSettingsInput, StripeSettingsInput } from '@stripe-to-epay/shared';
+import type { PublicSiteBranding, SiteSettingsInput, StripeSettingsInput } from '@stripe-to-epay/shared';
 import { getDb } from '../db/index.js';
 import { systemSettings } from '../db/schema.js';
 import { getEnv } from '../env.js';
-import { decryptSecret, encryptSecret, maskSecret } from '../lib/crypto.js';
+import { decryptSecret, encryptSecret, maskSecret, sha256Hex } from '../lib/crypto.js';
 
 const STRIPE_KEY = 'stripe_settings';
 const SITE_KEY = 'site_settings';
@@ -42,6 +42,9 @@ export function getDefaultSiteSettings(): SiteSettingsInput {
   const env = getEnv();
   return {
     siteName: env.rpName || 'Stripe Epay Gateway',
+    siteTitle: '',
+    siteIconLight: '',
+    siteIconDark: '',
     publicUrl: env.publicUrl,
     orderExpireMinutes: 30,
     feeLineItemDefaultLabel: '交易手续费',
@@ -151,6 +154,9 @@ export async function saveSiteSettings(input: SiteSettingsInput): Promise<SiteSe
   const db = getDb();
   const normalized: SiteSettingsInput = {
     ...input,
+    siteTitle: (input.siteTitle ?? '').trim(),
+    siteIconLight: (input.siteIconLight ?? '').trim(),
+    siteIconDark: (input.siteIconDark ?? '').trim(),
     publicUrl: input.publicUrl.replace(/\/+$/, ''),
   };
   await db
@@ -161,4 +167,38 @@ export async function saveSiteSettings(input: SiteSettingsInput): Promise<SiteSe
       set: { valueJson: normalized, encrypted: false, updatedAt: new Date() },
     });
   return normalized;
+}
+
+const DATA_ICON_PARSE_REGEX =
+  /^data:(image\/(?:png|jpeg|jpg|webp|gif|svg\+xml|x-icon|vnd\.microsoft\.icon));base64,([A-Za-z0-9+/=]+)$/;
+
+export function parseIconDataUrl(value: string): { mimeType: string; buffer: Buffer } | null {
+  const match = DATA_ICON_PARSE_REGEX.exec(value.trim());
+  if (!match) return null;
+  const rawMime = match[1]!;
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const buffer = Buffer.from(match[2]!, 'base64');
+  if (buffer.length === 0) return null;
+  return { mimeType, buffer };
+}
+
+function resolvePublicIconUrl(raw: string | undefined, theme: 'light' | 'dark'): string {
+  const value = (raw ?? '').trim();
+  if (!value) return '';
+  if (value.startsWith('data:')) {
+    const version = sha256Hex(value).slice(0, 12);
+    return `/api/site/icon/${theme}?v=${version}`;
+  }
+  return value;
+}
+
+export function buildPublicSiteBranding(site: SiteSettingsInput): PublicSiteBranding {
+  const siteName = site.siteName.trim() || 'Stripe Epay Gateway';
+  const siteTitle = site.siteTitle.trim() || siteName;
+  return {
+    siteName,
+    siteTitle,
+    iconLightUrl: resolvePublicIconUrl(site.siteIconLight, 'light'),
+    iconDarkUrl: resolvePublicIconUrl(site.siteIconDark, 'dark'),
+  };
 }

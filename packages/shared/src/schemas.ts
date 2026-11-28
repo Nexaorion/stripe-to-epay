@@ -108,12 +108,50 @@ export const channelMappingWriteSchema = z.object({
   excludedMethods: z.array(z.string().trim()).default([]),
 });
 
+const DATA_IMAGE_ICON_REGEX =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$/;
+
+export const MAX_SITE_ICON_DATA_URL_LENGTH = 700_000;
+
+export const siteIconSchema = z
+  .string()
+  .trim()
+  .refine(
+    (val) => {
+      if (val === '') return true;
+      if (val.startsWith('data:')) {
+        return val.length <= MAX_SITE_ICON_DATA_URL_LENGTH && DATA_IMAGE_ICON_REGEX.test(val);
+      }
+      if (val.startsWith('/')) {
+        return !val.startsWith('//') && val.length <= 500;
+      }
+      if (val.length > 2048) return false;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: '图标需为有效的 http(s) 链接、站内路径或不超过 512KB 的图片文件' },
+  );
+
 export const siteSettingsSchema = z.object({
   siteName: z.string().trim().min(1).max(60),
+  siteTitle: z.string().trim().max(80).default(''),
+  siteIconLight: siteIconSchema.default(''),
+  siteIconDark: siteIconSchema.default(''),
   publicUrl: z.string().trim().url('请输入有效的公网地址'),
   orderExpireMinutes: z.number().int().min(5).max(1440),
   feeLineItemDefaultLabel: z.string().trim().min(1).max(60),
 });
+
+export interface PublicSiteBranding {
+  siteName: string;
+  siteTitle: string;
+  iconLightUrl: string;
+  iconDarkUrl: string;
+}
 
 export const refundRequestSchema = z.object({
   amount: z.number().positive().optional(),
