@@ -220,7 +220,6 @@ async function handlePay() {
   paymentError.value = '';
   try {
     const res = await checkoutActions.confirm({
-      returnUrl: `${window.location.origin}/pay/${tradeNo.value}/return`,
       redirect: 'if_required',
     });
     if (res.type === 'error') {
