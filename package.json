@@ -1,0 +1,18 @@
+{
+  "name": "stripe-to-epay",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.5.2",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @stripe-to-epay/server --filter @stripe-to-epay/web dev",
+    "build": "pnpm --filter @stripe-to-epay/shared build && pnpm --filter @stripe-to-epay/web build && pnpm --filter @stripe-to-epay/server build",
+    "check": "vp check",
+    "test": "vp test run",
+    "lint": "vp lint",
+    "fmt": "vp fmt"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite-plus": "^1.8.0"
+  }
+}
