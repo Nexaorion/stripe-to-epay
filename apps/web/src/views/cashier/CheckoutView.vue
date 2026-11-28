@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   loadStripe,
+  type Appearance,
   type Stripe,
   type StripeCheckoutElementsSdk,
   type StripeCheckoutLoadActionsSuccess,
@@ -9,11 +10,12 @@ import {
   type StripeCheckoutExpressCheckoutElement,
   type StripePaymentElement,
 } from '@stripe/stripe-js';
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { formatMinorMoney } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
 import BrandMark from '../../components/ui/BrandMark.vue';
+import { useTheme } from '../../composables/useTheme';
 
 interface CashierResponse {
   siteName: string;
@@ -49,11 +51,286 @@ interface CashierResponse {
   };
 }
 
+const SYSTEM_FONT_STACK =
+  "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const cleaned = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return null;
+  return [
+    parseInt(cleaned.slice(0, 2), 16),
+    parseInt(cleaned.slice(2, 4), 16),
+    parseInt(cleaned.slice(4, 6), 16),
+  ];
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const linear = [r, g, b].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
+}
+
+function resolveAccentColor(rawAccent: string | undefined, dark: boolean): {
+  primary: string;
+  onPrimary: string;
+  focusRing: string;
+} {
+  const fallback = dark ? '#f4f4f5' : '#18181b';
+  const parsed = rawAccent ? parseHexRgb(rawAccent) : null;
+  let primary = fallback;
+
+  if (parsed) {
+    const lum = relativeLuminance(parsed);
+    // Avoid unreadable dark-on-dark (e.g. default #0f172a) or pale-on-light accents.
+    if (dark ? lum >= 0.08 : lum <= 0.75) {
+      primary = rawAccent!.trim();
+    }
+  }
+
+  const rgb = parseHexRgb(primary) ?? (dark ? [244, 244, 245] : [24, 24, 27]);
+  const lum = relativeLuminance(rgb);
+  const onPrimary = lum > 0.4 ? '#09090b' : '#ffffff';
+  const focusRing = `0 0 0 2px rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${dark ? '0.18' : '0.14'})`;
+
+  return { primary, onPrimary, focusRing };
+}
+
+function buildStripeAppearance(
+  dark: boolean,
+  configuredTheme: 'stripe' | 'night' | 'flat',
+  accentColor?: string,
+): Appearance {
+  const { primary, onPrimary, focusRing } = resolveAccentColor(accentColor, dark);
+
+  if (dark) {
+    const isNeutralPrimary = primary === '#f4f4f5';
+    return {
+      theme: 'night',
+      variables: {
+        fontFamily: SYSTEM_FONT_STACK,
+        fontSizeBase: '14px',
+        spacingUnit: '4px',
+        borderRadius: '10px',
+        colorPrimary: primary,
+        accessibleColorOnColorPrimary: onPrimary,
+        colorBackground: '#09090b',
+        colorText: '#f4f4f5',
+        colorTextSecondary: '#a1a1aa',
+        colorTextPlaceholder: '#71717a',
+        colorDanger: '#f87171',
+        colorSuccess: '#34d399',
+        iconColor: '#a1a1aa',
+        iconHoverColor: '#f4f4f5',
+        tabIconColor: '#a1a1aa',
+        tabIconHoverColor: '#f4f4f5',
+        tabIconSelectedColor: '#fafafa',
+      },
+      rules: {
+        '.Label': {
+          color: '#a1a1aa',
+          fontSize: '12px',
+          fontWeight: '500',
+          marginBottom: '6px',
+        },
+        '.Input': {
+          backgroundColor: '#09090b',
+          border: '1px solid #27272a',
+          boxShadow: 'none',
+          color: '#f4f4f5',
+          padding: '10px 12px',
+          transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+        },
+        '.Input:hover': {
+          borderColor: '#3f3f46',
+        },
+        '.Input:focus': {
+          borderColor: isNeutralPrimary ? '#71717a' : primary,
+          boxShadow: focusRing,
+          outline: 'none',
+        },
+        '.Input--invalid': {
+          borderColor: '#ef4444',
+          boxShadow: 'none',
+        },
+        '.Tab': {
+          backgroundColor: '#09090b',
+          border: '1px solid #27272a',
+          boxShadow: 'none',
+          color: '#a1a1aa',
+          transition: 'border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease',
+        },
+        '.Tab:hover': {
+          backgroundColor: '#141417',
+          borderColor: '#3f3f46',
+          color: '#f4f4f5',
+        },
+        '.Tab--selected': {
+          backgroundColor: '#27272a',
+          borderColor: isNeutralPrimary ? '#52525b' : primary,
+          color: '#fafafa',
+          boxShadow: 'none',
+        },
+        '.Tab--selected:hover': {
+          backgroundColor: '#27272a',
+          borderColor: isNeutralPrimary ? '#71717a' : primary,
+          color: '#fafafa',
+        },
+        '.TabLabel': {
+          color: '#a1a1aa',
+          fontWeight: '500',
+        },
+        '.TabLabel--selected': {
+          color: '#fafafa',
+        },
+        '.Block': {
+          backgroundColor: '#09090b',
+          border: '1px solid #27272a',
+          boxShadow: 'none',
+        },
+        '.AccordionItem': {
+          backgroundColor: '#09090b',
+          border: '1px solid #27272a',
+          boxShadow: 'none',
+        },
+        '.PickerItem': {
+          backgroundColor: '#09090b',
+          border: '1px solid #27272a',
+          boxShadow: 'none',
+          color: '#e4e4e7',
+        },
+        '.PickerItem:hover': {
+          backgroundColor: '#141417',
+          borderColor: '#3f3f46',
+        },
+        '.PickerItem--selected': {
+          backgroundColor: '#27272a',
+          borderColor: isNeutralPrimary ? '#52525b' : primary,
+          color: '#fafafa',
+          boxShadow: 'none',
+        },
+        '.CheckboxInput': {
+          backgroundColor: '#09090b',
+          borderColor: '#3f3f46',
+        },
+        '.CheckboxInput--checked': {
+          backgroundColor: primary,
+          borderColor: primary,
+        },
+        '.Error': {
+          color: '#f87171',
+          fontSize: '12px',
+        },
+      },
+    };
+  }
+
+  const isFlat = configuredTheme === 'flat';
+  const surfaceBg = isFlat ? '#f4f4f5' : '#ffffff';
+
+  return {
+    theme: isFlat ? 'flat' : 'stripe',
+    variables: {
+      fontFamily: SYSTEM_FONT_STACK,
+      fontSizeBase: '14px',
+      spacingUnit: '4px',
+      borderRadius: '10px',
+      colorPrimary: primary,
+      accessibleColorOnColorPrimary: onPrimary,
+      colorBackground: surfaceBg,
+      colorText: '#18181b',
+      colorTextSecondary: '#71717a',
+      colorTextPlaceholder: '#a1a1aa',
+      colorDanger: '#dc2626',
+      colorSuccess: '#059669',
+    },
+    rules: {
+      '.Label': {
+        color: '#52525b',
+        fontSize: '12px',
+        fontWeight: '500',
+        marginBottom: '6px',
+      },
+      '.Input': {
+        backgroundColor: surfaceBg,
+        border: '1px solid #e4e4e7',
+        boxShadow: 'none',
+        color: '#18181b',
+        padding: '10px 12px',
+        transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+      },
+      '.Input:hover': {
+        borderColor: '#d4d4d8',
+      },
+      '.Input:focus': {
+        borderColor: primary,
+        boxShadow: focusRing,
+        outline: 'none',
+      },
+      '.Input--invalid': {
+        borderColor: '#dc2626',
+        boxShadow: 'none',
+      },
+      '.Tab': {
+        backgroundColor: surfaceBg,
+        border: '1px solid #e4e4e7',
+        boxShadow: 'none',
+        color: '#52525b',
+        transition: 'border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease',
+      },
+      '.Tab:hover': {
+        backgroundColor: '#fafafa',
+        borderColor: '#d4d4d8',
+        color: '#18181b',
+      },
+      '.Tab--selected': {
+        backgroundColor: '#ffffff',
+        borderColor: primary,
+        color: '#09090b',
+        boxShadow: '0 1px 2px 0 rgba(0, 0, 0, 0.04)',
+      },
+      '.TabLabel': {
+        fontWeight: '500',
+      },
+      '.Block': {
+        backgroundColor: '#fafafa',
+        border: '1px solid #e4e4e7',
+        boxShadow: 'none',
+      },
+      '.PickerItem': {
+        backgroundColor: '#ffffff',
+        border: '1px solid #e4e4e7',
+        boxShadow: 'none',
+        color: '#18181b',
+      },
+      '.PickerItem:hover': {
+        backgroundColor: '#fafafa',
+        borderColor: '#d4d4d8',
+      },
+      '.PickerItem--selected': {
+        backgroundColor: '#f4f4f5',
+        borderColor: primary,
+        color: '#09090b',
+        boxShadow: 'none',
+      },
+      '.Error': {
+        color: '#dc2626',
+        fontSize: '12px',
+      },
+    },
+  };
+}
+
 const route = useRoute();
 const router = useRouter();
+const { isDark, toggleTheme } = useTheme();
 const tradeNo = computed(() => String(route.params.tradeNo || ''));
 
 const loading = ref(true);
+const paymentElementReady = ref(false);
+const actionsLoading = ref(false);
+const actionsReady = ref(false);
 const submitting = ref(false);
 const errorMessage = ref('');
 const paymentError = ref('');
@@ -85,6 +362,8 @@ const countdownText = computed(() => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 });
 
+const isExpiringSoon = computed(() => remainingSeconds.value > 0 && remainingSeconds.value <= 180);
+
 const displayTotal = computed(() => {
   if (liveTotalText.value) return liveTotalText.value;
   if (!data.value) return '';
@@ -105,6 +384,9 @@ function unmountElements() {
   expressElement = null;
   checkoutSdk = null;
   checkoutActions = null;
+  paymentElementReady.value = false;
+  actionsLoading.value = false;
+  actionsReady.value = false;
   hasExpressMethods.value = false;
   liveTotalText.value = '';
 }
@@ -115,17 +397,28 @@ function updateLiveTotalFromSession(session: StripeCheckoutSession) {
   }
 }
 
+watch(isDark, (dark) => {
+  if (checkoutSdk && data.value) {
+    checkoutSdk.changeAppearance(
+      buildStripeAppearance(dark, data.value.stripe.appearanceTheme, data.value.stripe.accentColor),
+    );
+  }
+});
+
 async function mountStripeElements(payload: CashierResponse) {
   unmountElements();
   if (payload.order.status !== 'pending' || !payload.stripe.clientSecret || !payload.stripe.publishableKey) {
     return;
   }
 
+  actionsLoading.value = true;
   if (!stripeInstance) {
     stripeInstance = await loadStripe(payload.stripe.publishableKey);
   }
   if (!stripeInstance) {
     paymentError.value = 'Stripe SDK 加载失败，请刷新重试';
+    paymentElementReady.value = true;
+    actionsLoading.value = false;
     return;
   }
 
@@ -135,13 +428,11 @@ async function mountStripeElements(payload: CashierResponse) {
     clientSecret: payload.stripe.clientSecret,
     adaptivePricing: { allowed: payload.stripe.adaptivePricingEnabled },
     elementsOptions: {
-      appearance: {
-        theme: payload.stripe.appearanceTheme,
-        variables: {
-          colorPrimary: payload.stripe.accentColor || '#0f172a',
-          borderRadius: '10px',
-        },
-      },
+      appearance: buildStripeAppearance(
+        isDark.value,
+        payload.stripe.appearanceTheme,
+        payload.stripe.accentColor,
+      ),
     },
   });
   checkoutSdk = checkout;
@@ -177,15 +468,27 @@ async function mountStripeElements(payload: CashierResponse) {
       layout: 'tabs',
       ...(orderPref ? { paymentMethodOrder: orderPref } : {}),
     });
+    paymentElement.on('ready', () => {
+      paymentElementReady.value = true;
+    });
+    paymentElement.on('loaderror', (ev) => {
+      paymentElementReady.value = true;
+      paymentError.value = ev.error.message || '支付组件加载失败，请刷新重试';
+    });
     paymentElement.mount(paymentMountEl.value);
+  } else {
+    paymentElementReady.value = true;
   }
 
   const actionsRes = await checkout.loadActions();
+  actionsLoading.value = false;
   if (actionsRes.type === 'success') {
     checkoutActions = actionsRes.actions;
+    actionsReady.value = true;
     updateLiveTotalFromSession(actionsRes.actions.getSession());
   } else {
     paymentError.value = actionsRes.error.message;
+    paymentElementReady.value = true;
   }
 }
 
@@ -242,9 +545,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-zinc-50 dark:bg-zinc-950 py-8 px-4">
+  <div class="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 py-6 sm:py-10 px-4">
     <div class="max-w-5xl mx-auto">
-      <div v-if="loading" class="card-surface p-12 text-center text-sm text-zinc-500">
+      <div v-if="loading" class="card-surface p-12 text-center text-sm text-zinc-500 dark:text-zinc-400">
         <span class="i-lucide-loader-2 animate-spin text-xl mr-2" />
         正在加载订单...
       </div>
@@ -252,24 +555,44 @@ onUnmounted(() => {
       <div v-else-if="errorMessage" class="card-surface max-w-md mx-auto p-8 text-center">
         <span class="i-lucide-alert-circle text-3xl text-red-500 mb-3" />
         <h1 class="text-base font-semibold mb-1.5">无法打开收银台</h1>
-        <p class="text-sm text-zinc-500">{{ errorMessage }}</p>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400">{{ errorMessage }}</p>
       </div>
 
       <template v-else-if="data">
         <header class="flex items-center justify-between gap-3 mb-6">
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2.5 min-w-0">
             <BrandMark size="md" />
-            <span class="font-semibold text-base">{{ data.siteName }}</span>
+            <span class="font-semibold text-base tracking-tight truncate">{{ data.siteName }}</span>
             <span
               v-if="data.stripe.mode === 'test'"
-              class="px-2 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+              class="px-2 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60 shrink-0"
             >
               测试模式
             </span>
           </div>
-          <div v-if="data.order.status === 'pending'" class="flex items-center gap-1.5 text-xs text-zinc-500 tabular-nums">
-            <span class="i-lucide-clock text-3.5" />
-            <span>剩余 {{ countdownText }}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <div
+              v-if="data.order.status === 'pending'"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs tabular-nums transition"
+              :class="
+                remainingSeconds <= 0
+                  ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/70 text-red-600 dark:text-red-400'
+                  : isExpiringSoon
+                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/70 text-amber-700 dark:text-amber-300'
+                    : 'bg-white dark:bg-zinc-900 border-zinc-200/90 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400'
+              "
+            >
+              <span class="i-lucide-clock text-3.5" />
+              <span>{{ remainingSeconds <= 0 ? '订单已超时' : `剩余 ${countdownText}` }}</span>
+            </div>
+            <button
+              type="button"
+              class="btn-ghost h-8 px-2 text-xs"
+              :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
+              @click="toggleTheme"
+            >
+              <span :class="isDark ? 'i-lucide-sun text-4' : 'i-lucide-moon text-4'" />
+            </button>
           </div>
         </header>
 
@@ -288,56 +611,64 @@ onUnmounted(() => {
           <h1 class="text-lg font-semibold mb-2">
             {{ data.order.status === 'paid' ? '订单已完成支付' : '订单已关闭' }}
           </h1>
-          <p class="text-sm text-zinc-500 mb-5">订单号：{{ data.order.outTradeNo }}</p>
+          <p class="text-sm text-zinc-500 dark:text-zinc-400 mb-5 break-all">订单号：{{ data.order.outTradeNo }}</p>
           <a v-if="data.merchantReturnUrl" :href="data.merchantReturnUrl" class="btn-primary no-underline">
             返回商户页面
           </a>
         </div>
 
         <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <section class="lg:col-span-5 flex flex-col gap-4">
-            <div class="card-surface p-5">
-              <div class="text-xs text-zinc-500 mb-1">{{ data.order.merchantName }}</div>
-              <h1 class="text-lg font-semibold leading-snug mb-3">{{ data.order.name }}</h1>
+          <section class="lg:col-span-5 lg:sticky lg:top-8 flex flex-col gap-4">
+            <div class="card-surface p-6">
+              <div class="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                {{ data.order.merchantName }}
+              </div>
+              <h1 class="text-lg font-semibold leading-snug tracking-tight text-zinc-900 dark:text-zinc-50 break-all mb-4">
+                {{ data.order.name }}
+              </h1>
 
-              <div class="space-y-2 text-sm border-t border-zinc-100 dark:border-zinc-800 pt-3">
-                <div class="flex justify-between gap-2">
-                  <span class="text-zinc-500">商户单号</span>
-                  <span class="font-mono text-xs text-zinc-700 dark:text-zinc-300">{{ data.order.outTradeNo }}</span>
+              <div class="space-y-2.5 text-sm border-t border-zinc-100 dark:border-zinc-800 pt-4">
+                <div class="flex items-start justify-between gap-4">
+                  <span class="text-zinc-500 dark:text-zinc-400 shrink-0">商户单号</span>
+                  <span class="font-mono text-xs text-zinc-700 dark:text-zinc-300 break-all text-right pt-0.5">
+                    {{ data.order.outTradeNo }}
+                  </span>
                 </div>
-                <div class="flex justify-between gap-2">
-                  <span class="text-zinc-500">商品金额</span>
-                  <span class="tabular-nums font-medium">
+                <div class="flex items-center justify-between gap-4">
+                  <span class="text-zinc-500 dark:text-zinc-400 shrink-0">商品金额</span>
+                  <span class="tabular-nums font-medium text-zinc-900 dark:text-zinc-100">
                     {{ formatMinorMoney(data.order.convertedAmountMinor, data.order.settlementCurrency) }}
                   </span>
                 </div>
-                <div v-if="isCurrencyConverted" class="flex justify-between gap-2 text-xs text-zinc-400">
-                  <span>原单金额</span>
-                  <span class="tabular-nums">
+                <div v-if="isCurrencyConverted" class="flex items-center justify-between gap-4 text-xs text-zinc-400 dark:text-zinc-500">
+                  <span class="shrink-0">原单金额</span>
+                  <span class="tabular-nums text-right">
                     {{ formatMinorMoney(data.order.originalAmountMinor, data.order.originalCurrency) }}
                     (汇率 {{ data.order.exchangeRate }})
                   </span>
                 </div>
-                <div v-if="data.order.buyerFeeMinor > 0" class="flex justify-between gap-2">
-                  <span class="text-zinc-500">
+                <div v-if="data.order.buyerFeeMinor > 0" class="flex items-start justify-between gap-4">
+                  <span class="text-zinc-500 dark:text-zinc-400">
                     交易手续费
-                    <span v-if="buyerRules.length" class="text-xs text-zinc-400">
+                    <span v-if="buyerRules.length" class="text-xs text-zinc-400 dark:text-zinc-500">
                       ({{ buyerRules.map((r) => r.formulaText).join(' + ') }})
                     </span>
                   </span>
-                  <span class="tabular-nums font-medium">
+                  <span class="tabular-nums font-medium text-zinc-900 dark:text-zinc-100 shrink-0">
                     + {{ formatMinorMoney(data.order.buyerFeeMinor, data.order.settlementCurrency) }}
                   </span>
                 </div>
               </div>
 
-              <div class="flex items-baseline justify-between mt-4 pt-3.5 border-t border-zinc-200 dark:border-zinc-800">
+              <div class="flex items-baseline justify-between mt-4 pt-4 border-t border-zinc-200 dark:border-zinc-800">
                 <span class="text-sm font-medium text-zinc-600 dark:text-zinc-300">应付总额</span>
-                <span class="text-2xl font-bold tracking-tight tabular-nums">{{ displayTotal }}</span>
+                <span class="text-2xl font-bold tracking-tight tabular-nums text-zinc-900 dark:text-zinc-50">
+                  {{ displayTotal }}
+                </span>
               </div>
 
-              <div v-if="data.stripe.adaptivePricingEnabled" class="mt-4 pt-3.5 border-t border-zinc-100 dark:border-zinc-800">
-                <div class="text-xs font-medium text-zinc-500 mb-2">支付币种</div>
+              <div v-if="data.stripe.adaptivePricingEnabled" class="mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-800">
+                <div class="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-2">支付币种</div>
                 <div ref="currencyMountEl" />
               </div>
             </div>
@@ -346,17 +677,36 @@ onUnmounted(() => {
           <section class="lg:col-span-7 card-surface p-6">
             <div v-show="data.stripe.expressCheckoutEnabled && hasExpressMethods" class="mb-5">
               <div ref="expressMountEl" />
-              <div class="relative my-5 text-center">
-                <div class="border-t border-zinc-200 dark:border-zinc-800" />
-                <span class="relative -top-2.5 px-3 text-xs text-zinc-400 bg-white dark:bg-zinc-900">或使用以下方式</span>
+              <div class="flex items-center gap-3 my-5">
+                <div class="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
+                <span class="text-xs text-zinc-400 dark:text-zinc-500 shrink-0">或使用以下方式</span>
+                <div class="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
               </div>
             </div>
 
-            <div ref="paymentMountEl" class="min-h-48" />
+            <div class="relative min-h-48">
+              <div
+                v-if="!paymentElementReady"
+                class="absolute inset-0 z-10 space-y-3 py-1 bg-white dark:bg-zinc-900 animate-pulse"
+                aria-hidden="true"
+              >
+                <div class="grid grid-cols-2 gap-3">
+                  <div class="h-14 rounded-lg bg-zinc-100 dark:bg-zinc-800/80" />
+                  <div class="h-14 rounded-lg bg-zinc-100 dark:bg-zinc-800/80" />
+                </div>
+                <div class="h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800/80" />
+                <div class="grid grid-cols-2 gap-3">
+                  <div class="h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800/80" />
+                  <div class="h-10 rounded-lg bg-zinc-100 dark:bg-zinc-800/80" />
+                </div>
+              </div>
+              <div ref="paymentMountEl" />
+            </div>
 
             <div
               v-if="paymentError"
-              class="mt-4 px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center gap-2"
+              role="alert"
+              class="mt-4 px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/80 text-xs text-red-700 dark:text-red-300 flex items-center gap-2"
             >
               <span class="i-lucide-alert-circle shrink-0" />
               <span>{{ paymentError }}</span>
@@ -365,14 +715,26 @@ onUnmounted(() => {
             <button
               type="button"
               class="btn-primary w-full h-11 mt-5 text-sm font-semibold"
-              :disabled="submitting || remainingSeconds <= 0"
+              :disabled="submitting || !actionsReady || remainingSeconds <= 0"
               @click="handlePay"
             >
-              <span v-if="submitting" class="i-lucide-loader-2 animate-spin" />
-              <span>{{ submitting ? '正在处理...' : `立即支付 ${displayTotal}` }}</span>
+              <span v-if="submitting || actionsLoading" class="i-lucide-loader-2 animate-spin" />
+              <span>
+                {{
+                  submitting
+                    ? '正在处理...'
+                    : actionsLoading
+                      ? '正在加载支付方式...'
+                      : !actionsReady
+                        ? '支付组件未就绪'
+                        : remainingSeconds <= 0
+                          ? '订单已超时'
+                          : `立即支付 ${displayTotal}`
+                }}
+              </span>
             </button>
 
-            <div class="mt-4 flex items-center justify-center gap-1.5 text-xs text-zinc-400">
+            <div class="mt-4 flex items-center justify-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
               <span class="i-lucide-lock text-3" />
               <span>由 Stripe 安全加密处理</span>
             </div>

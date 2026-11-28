@@ -543,7 +543,10 @@ onMounted(loadAll);
       <TabsContent value="checkout" class="card-surface p-5 space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <FieldLabel label="Elements 外观主题" />
+            <FieldLabel
+              label="Elements 外观主题"
+              tip="用于浅色模式下的表单风格；当买家使用深色模式时，收银台与 Stripe 表单会自动切换为匹配的深色外观，避免黑白撞色。"
+            />
             <UiSelect v-model="form.appearanceTheme" :options="themeOptions" />
           </div>
           <div>

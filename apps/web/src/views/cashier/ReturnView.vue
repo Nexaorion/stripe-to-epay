@@ -76,18 +76,18 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-zinc-50 dark:bg-zinc-950 grid place-items-center p-4">
+  <div class="min-h-screen bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 grid place-items-center p-4">
     <div class="card-surface w-full max-w-md p-8 text-center">
       <template v-if="errorMsg">
         <span class="i-lucide-alert-circle text-4xl text-red-500 mb-3" />
         <h1 class="text-lg font-semibold mb-1">状态查询失败</h1>
-        <p class="text-sm text-zinc-500">{{ errorMsg }}</p>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400">{{ errorMsg }}</p>
       </template>
 
       <template v-else-if="!info || info.status === 'pending'">
         <span class="i-lucide-loader-2 animate-spin text-4xl text-zinc-900 dark:text-zinc-100 mb-4" />
         <h1 class="text-lg font-semibold mb-1">正在确认支付结果</h1>
-        <p class="text-sm text-zinc-500">请稍候，系统正在与 Stripe 同步入账状态...</p>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400">请稍候，系统正在与 Stripe 同步入账状态...</p>
       </template>
 
       <template v-else-if="info.status === 'paid'">
@@ -100,9 +100,9 @@ onUnmounted(() => {
               : formatMinorMoney(info.payableAmountMinor, info.settlementCurrency)
           }}
         </div>
-        <div class="text-xs text-zinc-500 space-y-1 mb-6">
+        <div class="text-xs text-zinc-500 dark:text-zinc-400 space-y-1 mb-6">
           <div>商品：{{ info.name }}</div>
-          <div class="font-mono">订单号：{{ info.outTradeNo }}</div>
+          <div class="font-mono break-all">订单号：{{ info.outTradeNo }}</div>
         </div>
         <a
           v-if="info.merchantReturnUrl"
@@ -118,7 +118,7 @@ onUnmounted(() => {
         <h1 class="text-lg font-semibold mb-2">
           {{ info.status === 'expired' ? '订单已超时' : '支付未完成' }}
         </h1>
-        <p class="text-sm text-zinc-500 mb-5">订单号：{{ info.outTradeNo }}</p>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400 mb-5 break-all">订单号：{{ info.outTradeNo }}</p>
         <RouterLink :to="`/pay/${info.tradeNo}`" class="btn-secondary no-underline">
           返回收银台
         </RouterLink>
