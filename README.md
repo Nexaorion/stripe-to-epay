@@ -4,16 +4,27 @@
 
 ## 快速开始
 
-复制环境变量模板并设置 `ADMIN_OTP_SECRET`：
+
+1. 准备 `.env` 配置文件：
 
 ```sh
 cp .env.example .env
 ```
 
+1. 生成并设置 `ADMIN_OTP_SECRET`：
+
+```sh
+# Node.js
+node -e "const c='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';console.log([...require('crypto').randomBytes(32)].map(x=>c[x%32]).join(''))"
+
+# Python
+python3 -c "import secrets, base64; print(base64.b32encode(secrets.token_bytes(20)).decode())"
+```
+
 ### 方式一：一键启动
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
 
 ### 方式二：连接服务器已有 PostgreSQL
@@ -21,10 +32,12 @@ docker compose up -d --build
 在 `.env` 中填写 `DATABASE_URL` **或** 数据库参数（`DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_SSL`），然后启动：
 
 ```sh
-docker compose -f docker-compose.external-pg.yml up -d --build
+docker compose -f docker-compose.external-pg.yml up -d
 ```
 
-启动后访问 `http://localhost:3000/admin`，输入验证器 6 位 OTP 即可进入后台；登录后可在「安全与设置」中绑定 **Passkey** 并查看 OTP 二维码。
+启动后访问 `http://localhost:3000/admin`，在验证器 App 中手动输入 `ADMIN_OTP_SECRET` 生成 6 位 OTP 即可进入后台；登录后可在「安全与设置」中绑定 **Passkey** 并查看 OTP 二维码。
+
+> 如需更新镜像版本，执行 `docker compose pull && docker compose up -d` 即可。
 
 ## Stripe 配置
 

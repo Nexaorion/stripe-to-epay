@@ -15,8 +15,9 @@ services:
       retries: 10
 
   app:
-    # Or use prebuilt image: image: ghcr.io/nexaorion/stripe-to-epay:latest
-    build: .
+    image: ghcr.io/nexaorion/stripe-to-epay:latest
+    # Or build locally from source:
+    # build: .
     restart: unless-stopped
     depends_on:
       postgres:

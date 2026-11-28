@@ -2,8 +2,9 @@
 # Configure either DATABASE_URL or split DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD in .env.
 services:
   app:
-    # Or use prebuilt image: image: ghcr.io/nexaorion/stripe-to-epay:latest
-    build: .
+    image: ghcr.io/nexaorion/stripe-to-epay:latest
+    # Or build locally from source:
+    # build: .
     restart: unless-stopped
     ports:
       - "${PORT:-3000}:3000"
