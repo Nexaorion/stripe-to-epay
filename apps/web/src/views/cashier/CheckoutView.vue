@@ -334,11 +334,14 @@ const actionsReady = ref(false);
 const submitting = ref(false);
 const errorMessage = ref('');
 const paymentError = ref('');
+const email = ref('');
+const emailError = ref('');
 const data = ref<CashierResponse | null>(null);
 const liveTotalText = ref<string>('');
 const hasExpressMethods = ref(false);
 const remainingSeconds = ref(0);
 
+const emailInputEl = ref<HTMLInputElement | null>(null);
 const paymentMountEl = ref<HTMLElement | null>(null);
 const currencyMountEl = ref<HTMLElement | null>(null);
 const expressMountEl = ref<HTMLElement | null>(null);
@@ -389,11 +392,15 @@ function unmountElements() {
   actionsReady.value = false;
   hasExpressMethods.value = false;
   liveTotalText.value = '';
+  emailError.value = '';
 }
 
-function updateLiveTotalFromSession(session: StripeCheckoutSession) {
+function syncFromSession(session: StripeCheckoutSession) {
   if (session.total?.total?.amount) {
     liveTotalText.value = session.total.total.amount;
+  }
+  if (session.email && !email.value) {
+    email.value = session.email;
   }
 }
 
@@ -438,7 +445,7 @@ async function mountStripeElements(payload: CashierResponse) {
   checkoutSdk = checkout;
 
   checkout.on('change', (session) => {
-    updateLiveTotalFromSession(session);
+    syncFromSession(session);
   });
 
   const orderPref = payload.order.selectedMethodKey ? [payload.order.selectedMethodKey] : undefined;
@@ -485,7 +492,7 @@ async function mountStripeElements(payload: CashierResponse) {
   if (actionsRes.type === 'success') {
     checkoutActions = actionsRes.actions;
     actionsReady.value = true;
-    updateLiveTotalFromSession(actionsRes.actions.getSession());
+    syncFromSession(actionsRes.actions.getSession());
   } else {
     paymentError.value = actionsRes.error.message;
     paymentElementReady.value = true;
@@ -517,11 +524,44 @@ async function loadOrder() {
   }
 }
 
+async function handleEmailBlur() {
+  if (!checkoutActions) return;
+  const trimmed = email.value.trim();
+  if (!trimmed) return;
+  if (checkoutActions.getSession().email === trimmed) {
+    emailError.value = '';
+    return;
+  }
+  const res = await checkoutActions.updateEmail(trimmed);
+  if (res.type === 'error') {
+    emailError.value = res.error.message;
+  } else {
+    emailError.value = '';
+  }
+}
+
 async function handlePay() {
   if (!checkoutActions || submitting.value) return;
+  const trimmedEmail = email.value.trim();
+  if (!trimmedEmail) {
+    emailError.value = '请输入电子邮箱地址';
+    emailInputEl.value?.focus();
+    return;
+  }
+
   submitting.value = true;
   paymentError.value = '';
+  emailError.value = '';
   try {
+    if (checkoutActions.getSession().email !== trimmedEmail) {
+      const emailRes = await checkoutActions.updateEmail(trimmedEmail);
+      if (emailRes.type === 'error') {
+        emailError.value = emailRes.error.message;
+        emailInputEl.value?.focus();
+        return;
+      }
+    }
+
     const res = await checkoutActions.confirm({
       redirect: 'if_required',
     });
@@ -682,6 +722,29 @@ onUnmounted(() => {
                 <span class="text-xs text-zinc-400 dark:text-zinc-500 shrink-0">或使用以下方式</span>
                 <div class="flex-1 border-t border-zinc-200 dark:border-zinc-800" />
               </div>
+            </div>
+
+            <div class="mb-4">
+              <label for="checkout-email" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                电子邮箱 <span class="text-red-500">*</span>
+              </label>
+              <input
+                id="checkout-email"
+                ref="emailInputEl"
+                v-model="email"
+                type="email"
+                autocomplete="email"
+                inputmode="email"
+                placeholder="name@example.com"
+                class="input-base !h-10"
+                :class="emailError ? '!border-red-400 dark:!border-red-700 focus:!border-red-500 focus:!ring-red-500/20' : ''"
+                :disabled="submitting"
+                @input="emailError = ''"
+                @blur="handleEmailBlur"
+              />
+              <p v-if="emailError" class="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                {{ emailError }}
+              </p>
             </div>
 
             <div class="relative min-h-48">
