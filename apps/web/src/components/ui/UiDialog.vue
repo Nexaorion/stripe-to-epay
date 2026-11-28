@@ -18,9 +18,9 @@ defineProps<{
 <template>
   <DialogRoot v-model:open="open">
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-70 bg-black/45 backdrop-blur-2px" />
+      <DialogOverlay class="fixed inset-0 z-70 bg-black/45 dark:bg-black/70 backdrop-blur-2px" />
       <DialogContent
-        class="fixed left-1/2 top-1/2 z-80 -translate-x-1/2 -translate-y-1/2 w-[92vw] max-h-[88vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 shadow-2xl focus:outline-none"
+        class="fixed left-1/2 top-1/2 z-80 -translate-x-1/2 -translate-y-1/2 w-[92vw] max-h-[88vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-5 shadow-2xl focus:outline-none"
         :class="maxWidthClass || 'max-w-lg'"
       >
         <div class="flex items-center justify-between gap-3 mb-4">
@@ -30,7 +30,8 @@ defineProps<{
           <DialogClose as-child>
             <button
               type="button"
-              class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 bg-transparent border-0 cursor-pointer"
+              class="inline-flex items-center justify-center w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 bg-transparent border-0 transition cursor-pointer"
+              aria-label="关闭"
             >
               <span class="i-lucide-x text-4" />
             </button>
