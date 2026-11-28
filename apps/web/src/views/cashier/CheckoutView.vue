@@ -9,20 +9,11 @@ import {
   type StripeCheckoutExpressCheckoutElement,
   type StripePaymentElement,
 } from '@stripe/stripe-js';
-import { RadioGroupItem, RadioGroupRoot } from 'reka-ui';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatMinorMoney, formatMoney } from '@stripe-to-epay/shared';
+import { formatMinorMoney } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
-
-interface PaymentMethodItem {
-  epayType: string;
-  key: string;
-  displayName: string;
-  icon: string;
-  buyerFeeMinor: number;
-  buyerFeeAmount: number;
-}
+import BrandMark from '../../components/ui/BrandMark.vue';
 
 interface CashierResponse {
   siteName: string;
@@ -56,7 +47,6 @@ interface CashierResponse {
     accentColor: string;
     mode: 'test' | 'live';
   };
-  paymentMethods: PaymentMethodItem[];
 }
 
 const route = useRoute();
@@ -64,12 +54,10 @@ const router = useRouter();
 const tradeNo = computed(() => String(route.params.tradeNo || ''));
 
 const loading = ref(true);
-const switchingMethod = ref(false);
 const submitting = ref(false);
 const errorMessage = ref('');
 const paymentError = ref('');
 const data = ref<CashierResponse | null>(null);
-const selectedMethod = ref<string>('auto');
 const liveTotalText = ref<string>('');
 const hasExpressMethods = ref(false);
 const remainingSeconds = ref(0);
@@ -162,7 +150,7 @@ async function mountStripeElements(payload: CashierResponse) {
     updateLiveTotalFromSession(session);
   });
 
-  const orderPref = selectedMethod.value !== 'auto' ? [selectedMethod.value] : undefined;
+  const orderPref = payload.order.selectedMethodKey ? [payload.order.selectedMethodKey] : undefined;
 
   if (payload.stripe.adaptivePricingEnabled && currencyMountEl.value) {
     currencyElement = checkout.createCurrencySelectorElement();
@@ -217,36 +205,12 @@ async function loadOrder() {
   try {
     const res = await api.get<CashierResponse>(`/api/cashier/${encodeURIComponent(tradeNo.value)}`);
     data.value = res;
-    selectedMethod.value = res.order.selectedMethodKey || 'auto';
     startCountdown(res.order.expiresAt);
     loading.value = false;
     await mountStripeElements(res);
   } catch (err) {
     errorMessage.value = err instanceof Error ? err.message : '加载订单失败';
     loading.value = false;
-  }
-}
-
-async function onSelectMethod(methodKey: string) {
-  if (!data.value || data.value.order.status !== 'pending') return;
-  selectedMethod.value = methodKey;
-  paymentError.value = '';
-  switchingMethod.value = true;
-  try {
-    const res = await api.post<CashierResponse>(
-      `/api/cashier/${encodeURIComponent(tradeNo.value)}/session`,
-      { selectedMethodKey: methodKey === 'auto' ? null : methodKey },
-    );
-    data.value = res;
-    if (res.recreated) {
-      await mountStripeElements(res);
-    } else if (paymentElement && methodKey !== 'auto') {
-      paymentElement.update({ paymentMethodOrder: [methodKey] });
-    }
-  } catch (err) {
-    paymentError.value = err instanceof Error ? err.message : '切换支付方式失败';
-  } finally {
-    switchingMethod.value = false;
   }
 }
 
@@ -295,9 +259,7 @@ onUnmounted(() => {
       <template v-else-if="data">
         <header class="flex items-center justify-between gap-3 mb-6">
           <div class="flex items-center gap-2.5">
-            <div class="w-8 h-8 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 grid place-items-center font-bold text-sm">
-              S
-            </div>
+            <BrandMark size="md" />
             <span class="font-semibold text-base">{{ data.siteName }}</span>
             <span
               v-if="data.stripe.mode === 'test'"
@@ -380,58 +342,6 @@ onUnmounted(() => {
                 <div ref="currencyMountEl" />
               </div>
             </div>
-
-            <div v-if="data.paymentMethods.length > 0" class="card-surface p-5">
-              <div class="flex items-center justify-between mb-3">
-                <span class="text-sm font-semibold">支付方式</span>
-                <span v-if="switchingMethod" class="i-lucide-loader-2 animate-spin text-zinc-400" />
-              </div>
-
-              <RadioGroupRoot
-                :model-value="selectedMethod"
-                @update:model-value="(v) => onSelectMethod(String(v))"
-                class="flex flex-col gap-2"
-              >
-                <RadioGroupItem
-                  value="auto"
-                  class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 data-[state=checked]:border-zinc-900 dark:data-[state=checked]:border-zinc-100 data-[state=checked]:bg-zinc-50 dark:data-[state=checked]:bg-zinc-900"
-                >
-                  <div class="flex items-center gap-2.5">
-                    <span class="i-lucide-sparkles text-4 text-zinc-600 dark:text-zinc-300" />
-                    <span class="text-sm font-medium">全部可用方式</span>
-                  </div>
-                  <span
-                    class="w-4 h-4 rounded-full border flex items-center justify-center"
-                    :class="selectedMethod === 'auto' ? 'border-zinc-900 dark:border-zinc-100' : 'border-zinc-300 dark:border-zinc-700'"
-                  >
-                    <span v-if="selectedMethod === 'auto'" class="w-2 h-2 rounded-full bg-zinc-900 dark:bg-zinc-100" />
-                  </span>
-                </RadioGroupItem>
-
-                <RadioGroupItem
-                  v-for="m in data.paymentMethods"
-                  :key="m.epayType"
-                  :value="m.key"
-                  class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer bg-white dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 data-[state=checked]:border-zinc-900 dark:data-[state=checked]:border-zinc-100 data-[state=checked]:bg-zinc-50 dark:data-[state=checked]:bg-zinc-900"
-                >
-                  <div class="flex items-center gap-2.5">
-                    <span :class="[m.icon || 'i-lucide-credit-card', 'text-4 text-zinc-600 dark:text-zinc-300']" />
-                    <span class="text-sm font-medium">{{ m.displayName }}</span>
-                  </div>
-                  <div class="flex items-center gap-2">
-                    <span v-if="m.buyerFeeMinor > 0" class="text-xs text-zinc-400 tabular-nums">
-                      +{{ formatMoney(m.buyerFeeAmount, data.order.settlementCurrency) }}
-                    </span>
-                    <span
-                      class="w-4 h-4 rounded-full border flex items-center justify-center"
-                      :class="selectedMethod === m.key ? 'border-zinc-900 dark:border-zinc-100' : 'border-zinc-300 dark:border-zinc-700'"
-                    >
-                      <span v-if="selectedMethod === m.key" class="w-2 h-2 rounded-full bg-zinc-900 dark:bg-zinc-100" />
-                    </span>
-                  </div>
-                </RadioGroupItem>
-              </RadioGroupRoot>
-            </div>
           </section>
 
           <section class="lg:col-span-7 card-surface p-6">
@@ -456,7 +366,7 @@ onUnmounted(() => {
             <button
               type="button"
               class="btn-primary w-full h-11 mt-5 text-sm font-semibold"
-              :disabled="submitting || switchingMethod || remainingSeconds <= 0"
+              :disabled="submitting || remainingSeconds <= 0"
               @click="handlePay"
             >
               <span v-if="submitting" class="i-lucide-loader-2 animate-spin" />

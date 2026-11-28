@@ -499,8 +499,8 @@ onMounted(loadAll);
         <div class="card-surface overflow-hidden">
           <div class="flex items-center justify-between px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800">
             <FieldLabel
-              label="易支付通道映射（收银台左侧选项）"
-              tip="将易支付参数 type（如 alipay、wxpay、card）映射到收银台左侧的支付方式卡片，并可单独指定该方式的 PMC。"
+              label="易支付通道映射"
+              tip="将易支付参数 type（如 alipay、wxpay、card）映射到对应的 Stripe 支付方式；收银台会自动优先展示对应方式，并可单独指定该方式的 PMC。"
               class="mb-0!"
             />
             <button type="button" class="btn-secondary h-8 text-xs" @click="openCreateChannel">
@@ -526,7 +526,13 @@ onMounted(loadAll);
                 <td class="px-4 py-2.5 text-xs">{{ ch.enabled ? '启用' : '关闭' }}</td>
                 <td class="px-4 py-2.5 text-right space-x-1">
                   <button type="button" class="btn-ghost text-xs" @click="openEditChannel(ch)">编辑</button>
-                  <button type="button" class="btn-ghost text-xs text-red-600" @click="deleteChannel(ch.id)">删除</button>
+                  <button
+                    type="button"
+                    class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    @click="deleteChannel(ch.id)"
+                  >
+                    删除
+                  </button>
                 </td>
               </tr>
             </tbody>
