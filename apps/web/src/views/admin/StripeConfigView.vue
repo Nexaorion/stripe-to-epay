@@ -1,0 +1,660 @@
+<script setup lang="ts">
+import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui';
+import { onMounted, reactive, ref } from 'vue';
+import {
+  STRIPE_PAYMENT_METHOD_CATALOG,
+  SUPPORTED_CURRENCIES,
+  type StripeSettingsInput,
+} from '@stripe-to-epay/shared';
+import { api } from '../../api/client';
+import { useToast } from '../../composables/useToast';
+import FieldLabel from '../../components/ui/FieldLabel.vue';
+import UiDialog from '../../components/ui/UiDialog.vue';
+import UiInfoBox from '../../components/ui/UiInfoBox.vue';
+import UiSelect from '../../components/ui/UiSelect.vue';
+import UiSwitch from '../../components/ui/UiSwitch.vue';
+
+interface PmcItem {
+  id: string;
+  name: string;
+  active: boolean;
+  isDefault: boolean;
+  enabledMethods: string[];
+}
+
+interface ChannelItem {
+  id: string;
+  epayType: string;
+  displayName: string;
+  icon: string;
+  enabled: boolean;
+  sortOrder: number;
+  stripePaymentMethodKey: string;
+  stripePmcId: string | null;
+  excludedMethods: string[];
+}
+
+const toast = useToast();
+const loading = ref(true);
+const saving = ref(false);
+const testing = ref(false);
+const loadingPmcs = ref(false);
+const pmcs = ref<PmcItem[]>([]);
+const channels = ref<ChannelItem[]>([]);
+const liveRateInfo = ref<{ rate: number; source: string } | null>(null);
+const webhookUrl = ref('');
+const guideDialogOpen = ref(false);
+
+const channelDialogOpen = ref(false);
+const editingChannelId = ref<string | null>(null);
+const channelForm = reactive({
+  epayType: '',
+  displayName: '',
+  icon: 'i-lucide-credit-card',
+  enabled: true,
+  sortOrder: 50,
+  stripePaymentMethodKey: 'card',
+  stripePmcId: '',
+});
+
+const form = reactive<StripeSettingsInput>({
+  mode: 'test',
+  testPublishableKey: '',
+  testSecretKey: '',
+  testWebhookSecret: '',
+  livePublishableKey: '',
+  liveSecretKey: '',
+  liveWebhookSecret: '',
+  inputCurrency: 'cny',
+  settlementCurrency: 'usd',
+  exchangeRateMode: 'auto',
+  fixedExchangeRate: 0.14,
+  rateMarkupPercent: 0,
+  adaptivePricingEnabled: true,
+  defaultPmcId: null,
+  excludedPaymentMethodTypes: [],
+  expressCheckoutEnabled: true,
+  billingAddressCollection: 'auto',
+  automaticTaxEnabled: false,
+  statementDescriptorSuffix: null,
+  appearanceTheme: 'stripe',
+  accentColor: '#0f172a',
+});
+
+const currencyOptions = SUPPORTED_CURRENCIES.map((c) => ({ value: c.code, label: c.name }));
+const modeOptions = [
+  { value: 'test', label: '测试模式 (Test)' },
+  { value: 'live', label: '生产模式 (Live)' },
+];
+const rateModeOptions = [
+  { value: 'auto', label: '自动汇率（每 30 分钟缓存）' },
+  { value: 'fixed', label: '固定汇率' },
+  { value: 'passthrough', label: '不换算（1:1 透传）' },
+];
+const billingOptions = [
+  { value: 'auto', label: '按需收集' },
+  { value: 'required', label: '强制填写账单地址' },
+];
+const themeOptions = [
+  { value: 'stripe', label: 'Stripe 默认' },
+  { value: 'flat', label: '扁平风格 (Flat)' },
+  { value: 'night', label: '暗夜风格 (Night)' },
+];
+const stripeMethodOptions = STRIPE_PAYMENT_METHOD_CATALOG.map((m) => ({
+  value: m.key,
+  label: `${m.label} (${m.key})`,
+}));
+
+const excludableMethods = STRIPE_PAYMENT_METHOD_CATALOG.filter((m) => m.excludable);
+
+function isMethodEnabled(key: string) {
+  return !form.excludedPaymentMethodTypes.includes(key);
+}
+
+function toggleMethodEnabled(key: string, enabled: boolean) {
+  if (enabled) {
+    form.excludedPaymentMethodTypes = form.excludedPaymentMethodTypes.filter((k) => k !== key);
+  } else if (!form.excludedPaymentMethodTypes.includes(key)) {
+    form.excludedPaymentMethodTypes = [...form.excludedPaymentMethodTypes, key];
+  }
+}
+
+async function loadAll() {
+  loading.value = true;
+  try {
+    const [settings, channelList, site] = await Promise.all([
+      api.get<StripeSettingsInput>('/api/admin/stripe/settings'),
+      api.get<ChannelItem[]>('/api/admin/stripe/channels'),
+      api.get<{ publicUrl: string }>('/api/admin/settings/site'),
+    ]);
+    Object.assign(form, settings);
+    channels.value = channelList;
+    webhookUrl.value = `${site.publicUrl}/api/webhooks/stripe`;
+    await fetchRate(false);
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '加载 Stripe 设置失败');
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function saveSettings() {
+  saving.value = true;
+  try {
+    const saved = await api.put<StripeSettingsInput>('/api/admin/stripe/settings', {
+      ...form,
+      defaultPmcId: form.defaultPmcId || null,
+      statementDescriptorSuffix: form.statementDescriptorSuffix || null,
+    });
+    Object.assign(form, saved);
+    toast.success('Stripe 设置已保存');
+    await fetchRate(false);
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '保存失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function testConn() {
+  testing.value = true;
+  try {
+    const res = await api.post<{ ok: boolean; mode: string; defaultCurrency: string }>('/api/admin/stripe/test-connection');
+    toast.success(`连接正常 (${res.mode}${res.defaultCurrency ? ` · ${res.defaultCurrency.toUpperCase()}` : ''})`);
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '连接失败');
+  } finally {
+    testing.value = false;
+  }
+}
+
+async function fetchPmcs() {
+  loadingPmcs.value = true;
+  try {
+    pmcs.value = await api.get<PmcItem[]>('/api/admin/stripe/pmcs');
+    toast.success(`已拉取 ${pmcs.value.length} 个支付方式配置`);
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '拉取失败');
+  } finally {
+    loadingPmcs.value = false;
+  }
+}
+
+async function fetchRate(refresh: boolean) {
+  try {
+    const res = await api.get<{ rate: number; source: string }>(
+      `/api/admin/stripe/exchange-rate${refresh ? '?refresh=1' : ''}`,
+    );
+    liveRateInfo.value = res;
+  } catch {
+    // Non-blocking.
+  }
+}
+
+function openCreateChannel() {
+  editingChannelId.value = null;
+  Object.assign(channelForm, {
+    epayType: '',
+    displayName: '',
+    icon: 'i-lucide-credit-card',
+    enabled: true,
+    sortOrder: (channels.value.length + 1) * 10,
+    stripePaymentMethodKey: 'card',
+    stripePmcId: '',
+  });
+  channelDialogOpen.value = true;
+}
+
+function openEditChannel(ch: ChannelItem) {
+  editingChannelId.value = ch.id;
+  Object.assign(channelForm, {
+    epayType: ch.epayType,
+    displayName: ch.displayName,
+    icon: ch.icon,
+    enabled: ch.enabled,
+    sortOrder: ch.sortOrder,
+    stripePaymentMethodKey: ch.stripePaymentMethodKey,
+    stripePmcId: ch.stripePmcId || '',
+  });
+  channelDialogOpen.value = true;
+}
+
+async function saveChannel() {
+  try {
+    const payload = {
+      ...channelForm,
+      stripePmcId: channelForm.stripePmcId || null,
+      excludedMethods: [],
+    };
+    if (editingChannelId.value) {
+      await api.put(`/api/admin/stripe/channels/${editingChannelId.value}`, payload);
+    } else {
+      await api.post('/api/admin/stripe/channels', payload);
+    }
+    channelDialogOpen.value = false;
+    toast.success('通道映射已保存');
+    channels.value = await api.get<ChannelItem[]>('/api/admin/stripe/channels');
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '保存通道失败');
+  }
+}
+
+async function deleteChannel(id: string) {
+  try {
+    await api.delete(`/api/admin/stripe/channels/${id}`);
+    channels.value = channels.value.filter((c) => c.id !== id);
+    toast.success('已删除通道');
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '删除失败');
+  }
+}
+
+async function copyWebhookUrl() {
+  if (!webhookUrl.value) return;
+  await navigator.clipboard.writeText(webhookUrl.value);
+  toast.success('已复制 Webhook 地址');
+}
+
+onMounted(loadAll);
+</script>
+
+<template>
+  <div class="space-y-5">
+    <div class="flex items-center justify-between gap-3">
+      <h1 class="text-xl font-semibold">Stripe 设置</h1>
+      <div class="flex items-center gap-2">
+        <button type="button" class="btn-secondary" @click="guideDialogOpen = true">
+          <span class="i-lucide-help-circle" />
+          <span>配置说明</span>
+        </button>
+        <button type="button" class="btn-secondary" :disabled="testing" @click="testConn">
+          <span :class="testing ? 'i-lucide-loader-2 animate-spin' : 'i-lucide-plug'" />
+          <span>测试连接</span>
+        </button>
+        <button type="button" class="btn-primary" :disabled="saving" @click="saveSettings">
+          <span v-if="saving" class="i-lucide-loader-2 animate-spin" />
+          <span>保存设置</span>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="loading" class="text-sm text-zinc-500">加载中...</div>
+
+    <TabsRoot v-else default-value="keys" class="space-y-5">
+      <TabsList class="inline-flex p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 gap-1">
+        <TabsTrigger
+          value="keys"
+          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+        >
+          密钥与环境
+        </TabsTrigger>
+        <TabsTrigger
+          value="currency"
+          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+        >
+          货币与动态货币
+        </TabsTrigger>
+        <TabsTrigger
+          value="methods"
+          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+        >
+          支付方式与通道
+        </TabsTrigger>
+        <TabsTrigger
+          value="checkout"
+          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+        >
+          收银台与高级
+        </TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="keys" class="card-surface p-5 space-y-5">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+          <div>
+            <FieldLabel label="当前运行环境" />
+            <UiSelect v-model="form.mode" :options="modeOptions" />
+          </div>
+          <div>
+            <FieldLabel
+              label="Webhook 回调地址"
+              tip="在 Stripe Dashboard → Developers → Webhooks 添加此地址，并订阅 5 个结账/退款事件（点右上角「配置说明」查看清单）。"
+            />
+            <div class="flex gap-1.5">
+              <input readonly :value="webhookUrl" class="input-base font-mono text-xs" />
+              <button type="button" class="btn-secondary px-2.5 shrink-0" @click="copyWebhookUrl">
+                <span class="i-lucide-copy text-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+          <div class="space-y-3.5">
+            <div class="text-sm font-semibold">测试环境 (Test)</div>
+            <div>
+              <FieldLabel label="Publishable Key" />
+              <input v-model="form.testPublishableKey" type="text" placeholder="pk_test_..." class="input-base font-mono text-xs" />
+            </div>
+            <div>
+              <FieldLabel
+                label="API 密钥 (推荐受限密钥 rk_)"
+                tip="推荐在 Stripe 后台创建仅含 Checkout Sessions、PaymentIntents、Refunds、Payment Method Configurations 权限的受限密钥 (rk_test_...)，也兼容 sk_test_...。保存后将加密存储。"
+              />
+              <input v-model="form.testSecretKey" type="password" placeholder="rk_test_... 或 sk_test_..." class="input-base font-mono text-xs" />
+            </div>
+            <div>
+              <FieldLabel
+                label="Webhook 签名密钥"
+                tip="用于验证 Stripe 推送的支付成功事件，必填。在 Stripe Webhook 详情页或 stripe listen 输出中获取。"
+              />
+              <input v-model="form.testWebhookSecret" type="password" placeholder="whsec_..." class="input-base font-mono text-xs" />
+            </div>
+          </div>
+
+          <div class="space-y-3.5">
+            <div class="text-sm font-semibold">生产环境 (Live)</div>
+            <div>
+              <FieldLabel label="Publishable Key" />
+              <input v-model="form.livePublishableKey" type="text" placeholder="pk_live_..." class="input-base font-mono text-xs" />
+            </div>
+            <div>
+              <FieldLabel
+                label="API 密钥 (推荐受限密钥 rk_)"
+                tip="生产环境强烈建议使用最小权限的受限密钥 (rk_live_...)。"
+              />
+              <input v-model="form.liveSecretKey" type="password" placeholder="rk_live_... 或 sk_live_..." class="input-base font-mono text-xs" />
+            </div>
+            <div>
+              <FieldLabel label="Webhook 签名密钥" />
+              <input v-model="form.liveWebhookSecret" type="password" placeholder="whsec_..." class="input-base font-mono text-xs" />
+            </div>
+          </div>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="currency" class="card-surface p-5 space-y-5">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <FieldLabel
+              label="易支付来单币种"
+              tip="下游易支付商城传过来的 money 字段默认代表什么币种，通常国内发卡/商城为 CNY。"
+            />
+            <UiSelect v-model="form.inputCurrency" :options="currencyOptions" />
+          </div>
+          <div>
+            <FieldLabel
+              label="Stripe 交易币种"
+              tip="提交给 Stripe 结算的基准货币。若开启了动态货币，该币种同时作为换算基准。"
+            />
+            <UiSelect v-model="form.settlementCurrency" :options="currencyOptions" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+          <div>
+            <FieldLabel label="汇率换算方式" />
+            <UiSelect v-model="form.exchangeRateMode" :options="rateModeOptions" />
+          </div>
+          <div>
+            <FieldLabel
+              label="固定 / 兜底汇率"
+              :tip="`1 ${form.inputCurrency.toUpperCase()} 兑换多少 ${form.settlementCurrency.toUpperCase()}。自动汇率拉取失败时也会回退到此汇率。`"
+            />
+            <input v-model.number="form.fixedExchangeRate" type="number" step="0.0001" min="0.0001" class="input-base tabular-nums" />
+          </div>
+          <div>
+            <FieldLabel label="汇率上浮 (%)" tip="在基础汇率上额外上浮的比例，用于覆盖汇损，填 0 表示不上浮。" />
+            <input v-model.number="form.rateMarkupPercent" type="number" step="0.1" min="0" max="50" class="input-base tabular-nums" />
+          </div>
+        </div>
+
+        <div v-if="liveRateInfo" class="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 text-xs">
+          <span class="tabular-nums">
+            当前生效汇率：1 {{ form.inputCurrency.toUpperCase() }} = {{ liveRateInfo.rate }} {{ form.settlementCurrency.toUpperCase() }}
+            <span class="text-zinc-400 ml-1">({{ liveRateInfo.source }})</span>
+          </span>
+          <button type="button" class="btn-ghost h-7 text-xs" @click="fetchRate(true)">
+            <span class="i-lucide-refresh-cw text-3" />
+            <span>刷新汇率</span>
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between pt-3 border-t border-zinc-100 dark:border-zinc-800">
+          <FieldLabel
+            label="开启 Stripe 动态货币 (Adaptive Pricing)"
+            tip="开启后收银台会自动显示币种选择器，买家可按本地货币支付，结算仍自动回到你的 Stripe 结算币种。需同时在 Stripe 后台开启 Adaptive Pricing。"
+            class="mb-0!"
+          />
+          <UiSwitch v-model="form.adaptivePricingEnabled" />
+        </div>
+      </TabsContent>
+
+      <TabsContent value="methods" class="space-y-5">
+        <div class="card-surface p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <FieldLabel
+              label="Stripe 支付方式配置 (PMC)"
+              tip="Stripe 官方推荐通过 Payment Method Configuration 动态控制可用支付方式。留空则使用你在 Stripe 后台设置的默认配置。"
+              class="mb-0!"
+            />
+            <button type="button" class="btn-secondary h-8 text-xs" :disabled="loadingPmcs" @click="fetchPmcs">
+              <span :class="loadingPmcs ? 'i-lucide-loader-2 animate-spin' : 'i-lucide-download'" />
+              <span>从 Stripe 拉取</span>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <input
+              v-model="form.defaultPmcId"
+              type="text"
+              placeholder="留空使用默认配置，或填入 pmc_..."
+              class="input-base max-w-md font-mono text-xs"
+            />
+          </div>
+
+          <div v-if="pmcs.length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              v-for="p in pmcs"
+              :key="p.id"
+              type="button"
+              class="text-left p-3 rounded-xl border transition cursor-pointer bg-white dark:bg-zinc-950"
+              :class="
+                form.defaultPmcId === p.id
+                  ? 'border-zinc-900 dark:border-zinc-100'
+                  : 'border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
+              "
+              @click="form.defaultPmcId = form.defaultPmcId === p.id ? null : p.id"
+            >
+              <div class="flex items-center justify-between text-sm font-medium">
+                <span>{{ p.name }}</span>
+                <span class="font-mono text-[11px] text-zinc-400">{{ p.id }}</span>
+              </div>
+              <div class="text-xs text-zinc-500 mt-1 truncate">
+                已启用：{{ p.enabledMethods.join(', ') || '默认' }}
+              </div>
+            </button>
+          </div>
+
+          <div class="pt-4 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
+            <FieldLabel
+              label="逐项启用 / 屏蔽支付方式"
+              tip="关闭某一项会通过 Stripe 的 excluded_payment_method_types 在本次结账中屏蔽它。实际能否展示仍以你在 Stripe 后台已激活为准。"
+            />
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div
+                v-for="m in excludableMethods"
+                :key="m.key"
+                class="flex items-center justify-between px-3 py-2 rounded-lg border border-zinc-200/80 dark:border-zinc-800"
+              >
+                <div class="flex items-center gap-2 text-sm">
+                  <span :class="[m.icon, 'text-zinc-500']" />
+                  <span>{{ m.label }}</span>
+                </div>
+                <UiSwitch :model-value="isMethodEnabled(m.key)" @update:model-value="(v) => toggleMethodEnabled(m.key, v)" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-surface overflow-hidden">
+          <div class="flex items-center justify-between px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800">
+            <FieldLabel
+              label="易支付通道映射（收银台左侧选项）"
+              tip="将易支付参数 type（如 alipay、wxpay、card）映射到收银台左侧的支付方式卡片，并可单独指定该方式的 PMC。"
+              class="mb-0!"
+            />
+            <button type="button" class="btn-secondary h-8 text-xs" @click="openCreateChannel">
+              <span class="i-lucide-plus" />
+              <span>新增映射</span>
+            </button>
+          </div>
+          <table class="w-full text-sm text-left">
+            <thead class="text-xs text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
+              <tr>
+                <th class="px-4 py-2.5 font-medium">易支付 type</th>
+                <th class="px-4 py-2.5 font-medium">显示名称</th>
+                <th class="px-4 py-2.5 font-medium">Stripe 方式</th>
+                <th class="px-4 py-2.5 font-medium">状态</th>
+                <th class="px-4 py-2.5 font-medium text-right">操作</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
+              <tr v-for="ch in channels" :key="ch.id">
+                <td class="px-4 py-2.5 font-mono text-xs">{{ ch.epayType }}</td>
+                <td class="px-4 py-2.5">{{ ch.displayName }}</td>
+                <td class="px-4 py-2.5 font-mono text-xs text-zinc-500">{{ ch.stripePaymentMethodKey }}</td>
+                <td class="px-4 py-2.5 text-xs">{{ ch.enabled ? '启用' : '关闭' }}</td>
+                <td class="px-4 py-2.5 text-right space-x-1">
+                  <button type="button" class="btn-ghost text-xs" @click="openEditChannel(ch)">编辑</button>
+                  <button type="button" class="btn-ghost text-xs text-red-600" @click="deleteChannel(ch.id)">删除</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="checkout" class="card-surface p-5 space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <FieldLabel label="Elements 外观主题" />
+            <UiSelect v-model="form.appearanceTheme" :options="themeOptions" />
+          </div>
+          <div>
+            <FieldLabel label="主色调" />
+            <div class="flex items-center gap-2">
+              <input v-model="form.accentColor" type="color" class="h-9 w-11 rounded border border-zinc-200 dark:border-zinc-800 cursor-pointer" />
+              <input v-model="form.accentColor" type="text" class="input-base font-mono text-xs" />
+            </div>
+          </div>
+          <div>
+            <FieldLabel label="账单地址采集" />
+            <UiSelect v-model="form.billingAddressCollection" :options="billingOptions" />
+          </div>
+          <div>
+            <FieldLabel label="对账单后缀" tip="买家信用卡账单上显示的简短英文备注（最多 22 位字母数字）。" />
+            <input v-model="form.statementDescriptorSuffix" type="text" maxlength="22" placeholder="可选" class="input-base" />
+          </div>
+        </div>
+
+        <div class="space-y-3 pt-3 border-t border-zinc-100 dark:border-zinc-800">
+          <div class="flex items-center justify-between">
+            <FieldLabel
+              label="显示快捷钱包按钮 (Express Checkout)"
+              tip="在支付表单上方直接展示 Apple Pay、Google Pay、Link 一键支付按钮。"
+              class="mb-0!"
+            />
+            <UiSwitch v-model="form.expressCheckoutEnabled" />
+          </div>
+          <div class="flex items-center justify-between">
+            <FieldLabel
+              label="启用 Stripe 自动算税 (Stripe Tax)"
+              tip="开启前请确保已在 Stripe Dashboard 的 Tax Registrations 中完成对应地区税务注册，否则不会计税。"
+              class="mb-0!"
+            />
+            <UiSwitch v-model="form.automaticTaxEnabled" />
+          </div>
+          <UiInfoBox v-if="form.automaticTaxEnabled" tone="warn">
+            请确认你的 Stripe 账户已启用 Stripe Tax 并配置了有效税务注册，否则不会向买家计税。
+          </UiInfoBox>
+        </div>
+      </TabsContent>
+    </TabsRoot>
+
+    <UiDialog v-model:open="channelDialogOpen" :title="editingChannelId ? '编辑通道映射' : '新增通道映射'">
+      <form class="space-y-4" @submit.prevent="saveChannel">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <FieldLabel label="易支付 type" required />
+            <input v-model="channelForm.epayType" type="text" required placeholder="例如 alipay" class="input-base font-mono" />
+          </div>
+          <div>
+            <FieldLabel label="收银台显示名称" required />
+            <input v-model="channelForm.displayName" type="text" required placeholder="例如 支付宝" class="input-base" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <FieldLabel label="对应 Stripe 方式" />
+            <UiSelect v-model="channelForm.stripePaymentMethodKey" :options="stripeMethodOptions" />
+          </div>
+          <div>
+            <FieldLabel label="排序" />
+            <input v-model.number="channelForm.sortOrder" type="number" class="input-base" />
+          </div>
+        </div>
+        <div>
+          <FieldLabel label="专属 PMC ID" tip="可选，留空则沿用全局默认 PMC。" />
+          <input v-model="channelForm.stripePmcId" type="text" placeholder="可选 pmc_..." class="input-base font-mono text-xs" />
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-sm">启用</span>
+          <UiSwitch v-model="channelForm.enabled" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" class="btn-secondary" @click="channelDialogOpen = false">取消</button>
+          <button type="submit" class="btn-primary">保存</button>
+        </div>
+      </form>
+    </UiDialog>
+
+    <UiDialog v-model:open="guideDialogOpen" title="Stripe 密钥与 Webhook 配置清单" max-width-class="max-w-xl">
+      <div class="space-y-4 text-sm">
+        <div class="space-y-1.5">
+          <div class="font-semibold">1. 受限密钥 (rk_) 最小权限</div>
+          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800">
+            <div>Checkout Sessions ............... Write</div>
+            <div>PaymentIntents .................. Read</div>
+            <div>Payment Method Configurations ... Read</div>
+            <div>Charges (含 Refunds) ............ Write</div>
+            <div>Balance (可选) .................. Read</div>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="font-semibold">2. Webhook 地址与必选事件</div>
+          <div class="flex gap-1.5">
+            <input readonly :value="webhookUrl" class="input-base font-mono text-xs" />
+            <button type="button" class="btn-secondary px-2.5 shrink-0" @click="copyWebhookUrl">
+              <span class="i-lucide-copy text-3.5" />
+            </button>
+          </div>
+          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800">
+            <div>checkout.session.completed</div>
+            <div>checkout.session.async_payment_succeeded</div>
+            <div>checkout.session.async_payment_failed</div>
+            <div>checkout.session.expired</div>
+            <div>charge.refunded</div>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="font-semibold">3. 本地无公网调试命令</div>
+          <div class="text-xs font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 select-all">
+            stripe listen --forward-to http://localhost:3000/api/webhooks/stripe
+          </div>
+        </div>
+      </div>
+    </UiDialog>
+  </div>
+</template>
