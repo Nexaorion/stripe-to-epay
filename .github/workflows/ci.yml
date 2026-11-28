@@ -31,11 +31,11 @@ jobs:
       - name: Lint
         run: pnpm exec vp lint
 
-      - name: Test
-        run: pnpm exec vp test run
-
       - name: Build
         run: pnpm build
+
+      - name: Test
+        run: pnpm exec vp test run
 
   docker:
     needs: check-and-test
