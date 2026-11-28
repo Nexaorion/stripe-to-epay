@@ -153,8 +153,8 @@ onMounted(async () => {
                 <span>{{ data.stripeStatus.adaptivePricingEnabled ? '已开启' : '未开启' }}</span>
               </div>
               <div class="flex justify-between">
-                <span class="text-zinc-500">Webhook 验签</span>
-                <span :class="data.stripeStatus.webhookConfigured ? 'text-emerald-600' : 'text-amber-600'">
+                <span class="text-zinc-500 dark:text-zinc-400">Webhook 验签</span>
+                <span :class="data.stripeStatus.webhookConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'">
                   {{ data.stripeStatus.webhookConfigured ? '已配置' : '待配置' }}
                 </span>
               </div>

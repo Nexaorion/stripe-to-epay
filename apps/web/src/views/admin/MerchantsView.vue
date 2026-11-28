@@ -199,8 +199,8 @@ onMounted(load);
                   class="px-2 py-0.5 rounded-full text-xs font-medium"
                   :class="
                     m.status === 'active'
-                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                      : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                      : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
                   "
                 >
                   {{ m.status === 'active' ? '启用' : '禁用' }}
@@ -209,7 +209,13 @@ onMounted(load);
               <td class="px-4 py-3 text-right space-x-1">
                 <button type="button" class="btn-ghost text-xs" @click="openKeys(m)">对接信息</button>
                 <button type="button" class="btn-ghost text-xs" @click="openEdit(m)">编辑</button>
-                <button type="button" class="btn-ghost text-xs text-red-600" @click="removeMerchant(m)">删除</button>
+                <button
+                  type="button"
+                  class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  @click="removeMerchant(m)"
+                >
+                  删除
+                </button>
               </td>
             </tr>
           </tbody>

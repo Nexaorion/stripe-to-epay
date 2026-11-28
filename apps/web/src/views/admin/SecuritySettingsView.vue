@@ -194,7 +194,13 @@ onMounted(load);
                 {{ pk.lastUsedAt ? `最近使用 ${new Date(pk.lastUsedAt).toLocaleString('zh-CN')}` : '尚未使用' }}
               </div>
             </div>
-            <button type="button" class="btn-ghost text-xs text-red-600" @click="deletePasskey(pk.id)">移除</button>
+            <button
+              type="button"
+              class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+              @click="deletePasskey(pk.id)"
+            >
+              移除
+            </button>
           </div>
         </div>
       </div>
@@ -269,7 +275,12 @@ onMounted(load);
             </div>
             <div class="text-xs text-zinc-400 truncate max-w-xl">{{ s.userAgent }}</div>
           </div>
-          <button v-if="!s.current" type="button" class="btn-ghost text-xs text-red-600" @click="revokeSession(s.id)">
+          <button
+            v-if="!s.current"
+            type="button"
+            class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+            @click="revokeSession(s.id)"
+          >
             下线
           </button>
         </div>

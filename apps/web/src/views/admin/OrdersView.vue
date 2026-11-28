@@ -225,7 +225,18 @@ onMounted(fetchOrders);
                 </div>
               </td>
               <td class="px-4 py-3">
-                <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-zinc-100 dark:bg-zinc-800">
+                <span
+                  class="px-2 py-0.5 rounded-full text-xs font-medium"
+                  :class="
+                    o.status === 'paid'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                      : o.status === 'pending'
+                        ? 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                        : o.status === 'partial_refunded' || o.status === 'refunded'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                          : 'bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300'
+                  "
+                >
                   {{ ORDER_STATUS_LABELS[o.status] || o.status }}
                 </span>
               </td>
@@ -233,10 +244,10 @@ onMounted(fetchOrders);
                 <span
                   :class="
                     o.notifyStatus === 'success'
-                      ? 'text-emerald-600'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : o.notifyStatus === 'failed'
-                        ? 'text-red-600'
-                        : 'text-zinc-400'
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-zinc-400 dark:text-zinc-500'
                   "
                 >
                   {{ NOTIFY_STATUS_LABELS[o.notifyStatus] || o.notifyStatus }}
@@ -369,7 +380,7 @@ onMounted(fetchOrders);
           >
             <span>第 {{ log.attempt }} 次 · HTTP {{ log.httpStatus ?? 'ERR' }}</span>
             <span class="truncate max-w-60 text-zinc-400">{{ log.errorMessage || log.responseBody || '-' }}</span>
-            <span :class="log.succeeded ? 'text-emerald-600' : 'text-red-500'">
+            <span :class="log.succeeded ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">
               {{ log.succeeded ? '成功' : '失败' }}
             </span>
           </div>

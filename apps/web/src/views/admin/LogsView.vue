@@ -124,7 +124,7 @@ onMounted(load);
                 <td class="px-4 py-2.5 font-mono text-xs">{{ l.outTradeNo || l.tradeNo }}</td>
                 <td class="px-4 py-2.5 text-xs">
                   第 {{ l.attempt }} 次 ·
-                  <span :class="l.succeeded ? 'text-emerald-600' : 'text-red-500'">
+                  <span :class="l.succeeded ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">
                     HTTP {{ l.httpStatus ?? 'ERR' }}
                   </span>
                 </td>
@@ -162,7 +162,7 @@ onMounted(load);
                 <td class="px-4 py-2.5 font-mono text-xs">{{ w.eventType }}</td>
                 <td class="px-4 py-2.5 font-mono text-xs text-zinc-500">{{ w.stripeEventId }}</td>
                 <td class="px-4 py-2.5 text-xs">
-                  <span :class="w.processed ? 'text-emerald-600' : 'text-red-500'">
+                  <span :class="w.processed ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">
                     {{ w.processed ? '已处理' : w.error || '失败' }}
                   </span>
                 </td>

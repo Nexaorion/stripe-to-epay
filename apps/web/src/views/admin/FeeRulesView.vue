@@ -275,7 +275,13 @@ onMounted(load);
               </td>
               <td class="px-4 py-3 text-right space-x-1">
                 <button type="button" class="btn-ghost text-xs" @click="openEdit(r)">编辑</button>
-                <button type="button" class="btn-ghost text-xs text-red-600" @click="removeRule(r.id)">删除</button>
+                <button
+                  type="button"
+                  class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  @click="removeRule(r.id)"
+                >
+                  删除
+                </button>
               </td>
             </tr>
           </tbody>
@@ -301,19 +307,19 @@ onMounted(load);
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950">
-          <div class="text-xs text-zinc-400">商品金额</div>
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800">
+          <div class="text-xs text-zinc-500 dark:text-zinc-400">商品金额</div>
           <div class="text-lg font-semibold tabular-nums mt-0.5">{{ formatMoney(simResult.originalAmount, currency) }}</div>
         </div>
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950">
-          <div class="text-xs text-zinc-400">买家手续费</div>
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800">
+          <div class="text-xs text-zinc-500 dark:text-zinc-400">买家手续费</div>
           <div class="text-lg font-semibold tabular-nums mt-0.5">{{ formatMoney(simResult.buyerFeeAmount, currency) }}</div>
         </div>
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950">
-          <div class="text-xs text-zinc-400">商户承担</div>
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800">
+          <div class="text-xs text-zinc-500 dark:text-zinc-400">商户承担</div>
           <div class="text-lg font-semibold tabular-nums mt-0.5">{{ formatMoney(simResult.merchantFeeAmount, currency) }}</div>
         </div>
-        <div class="p-3 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
+        <div class="p-3 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950">
           <div class="text-xs opacity-70">买家实付</div>
           <div class="text-lg font-bold tabular-nums mt-0.5">{{ formatMoney(simResult.totalPayableAmount, currency) }}</div>
         </div>
