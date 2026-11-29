@@ -83,7 +83,7 @@ onMounted(async () => {
         >
           Stripe {{ data.stripeStatus.mode === 'live' ? '生产模式' : '测试模式' }}
         </span>
-        <RouterLink to="/admin/stripe" class="btn-secondary no-underline text-xs h-8">
+        <RouterLink :to="{ name: 'admin-stripe' }" class="btn-secondary no-underline text-xs h-8">
           Stripe 设置
         </RouterLink>
       </div>
@@ -192,7 +192,7 @@ onMounted(async () => {
       <div class="card-surface overflow-hidden">
         <div class="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800">
           <h2 class="text-sm font-semibold">最近订单</h2>
-          <RouterLink to="/admin/orders" class="text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 no-underline">
+          <RouterLink :to="{ name: 'admin-orders' }" class="text-xs text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 no-underline">
             查看全部 →
           </RouterLink>
         </div>

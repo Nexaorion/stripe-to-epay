@@ -1,4 +1,10 @@
 import crypto from 'node:crypto';
+import {
+  adminPathSchema,
+  rootPageModeSchema,
+  rootRedirectUrlSchema,
+  type RootPageMode,
+} from '@stripe-to-epay/shared';
 
 export interface DatabaseConfig {
   connectionString: string;
@@ -9,6 +15,9 @@ export interface AppEnv {
   nodeEnv: string;
   port: number;
   publicUrl: string;
+  adminPath: string;
+  rootPageMode: RootPageMode;
+  rootRedirectUrl: string;
   database: DatabaseConfig;
   adminOtpSecret: string;
   appEncryptionKey: string;
@@ -72,6 +81,31 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
     throw new Error('ADMIN_OTP_SECRET is required (Base32 TOTP secret).');
   }
 
+  const adminPathRaw = raw.ADMIN_PATH?.trim() || '/admin';
+  const adminPathParsed = adminPathSchema.safeParse(adminPathRaw);
+  if (!adminPathParsed.success) {
+    throw new Error(`Invalid ADMIN_PATH: ${adminPathParsed.error.issues[0]?.message || adminPathRaw}`);
+  }
+
+  const rootPageModeRaw = raw.ROOT_PAGE_MODE?.trim() || 'landing';
+  const rootPageModeParsed = rootPageModeSchema.safeParse(rootPageModeRaw);
+  if (!rootPageModeParsed.success) {
+    throw new Error(
+      `Invalid ROOT_PAGE_MODE: "${rootPageModeRaw}" (expected "landing", "redirect", or "not_found").`,
+    );
+  }
+
+  const rootRedirectUrlRaw = raw.ROOT_REDIRECT_URL?.trim() || '';
+  const rootRedirectUrlParsed = rootRedirectUrlSchema.safeParse(rootRedirectUrlRaw);
+  if (!rootRedirectUrlParsed.success) {
+    throw new Error(
+      `Invalid ROOT_REDIRECT_URL: ${rootRedirectUrlParsed.error.issues[0]?.message || rootRedirectUrlRaw}`,
+    );
+  }
+  if (rootPageModeParsed.data === 'redirect' && !rootRedirectUrlParsed.data) {
+    throw new Error('ROOT_REDIRECT_URL is required when ROOT_PAGE_MODE is "redirect".');
+  }
+
   // Derive a stable 32-byte key from APP_ENCRYPTION_KEY or fallback deterministically from ADMIN_OTP_SECRET.
   const keySeed = raw.APP_ENCRYPTION_KEY?.trim() || `fallback:${adminOtpSecret}`;
   const appEncryptionKey = crypto.createHash('sha256').update(keySeed).digest('hex');
@@ -80,6 +114,9 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
     nodeEnv: raw.NODE_ENV || 'development',
     port,
     publicUrl,
+    adminPath: adminPathParsed.data,
+    rootPageMode: rootPageModeParsed.data,
+    rootRedirectUrl: rootRedirectUrlParsed.data,
     database: resolveDatabaseConfig(raw),
     adminOtpSecret: adminOtpSecret.replace(/\s+/g, '').toUpperCase(),
     appEncryptionKey,

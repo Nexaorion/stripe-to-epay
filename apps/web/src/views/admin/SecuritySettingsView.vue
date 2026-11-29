@@ -4,13 +4,16 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
 } from '@simplewebauthn/browser';
 import { computed, onMounted, ref } from 'vue';
-import type { SiteSettingsInput } from '@stripe-to-epay/shared';
+import { useRouter } from 'vue-router';
+import { normalizeAdminPath, type SiteSettingsInput } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
 import { useSiteBranding } from '../../composables/useSiteBranding';
 import { useToast } from '../../composables/useToast';
+import { adminBasePath, mountAdminRoutes } from '../../router';
 import BrandMark from '../../components/ui/BrandMark.vue';
 import FieldLabel from '../../components/ui/FieldLabel.vue';
 import UiDialog from '../../components/ui/UiDialog.vue';
+import UiInfoBox from '../../components/ui/UiInfoBox.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
 
 interface PasskeyItem {
@@ -35,6 +38,7 @@ interface MerchantBrief {
   name: string;
 }
 
+const router = useRouter();
 const toast = useToast();
 const { refreshSiteBranding } = useSiteBranding();
 const passkeys = ref<PasskeyItem[]>([]);
@@ -55,10 +59,46 @@ const siteForm = ref<SiteSettingsInput>({
   publicUrl: 'http://localhost:3000',
   orderExpireMinutes: 30,
   feeLineItemDefaultLabel: '交易手续费',
+  adminPath: '/admin',
+  rootPageMode: 'landing',
+  rootRedirectUrl: '',
 });
 const savingSite = ref(false);
 const lightFileInput = ref<HTMLInputElement | null>(null);
 const darkFileInput = ref<HTMLInputElement | null>(null);
+
+const rootPageModeOptions = [
+  { value: 'landing', label: '网关主页（Landing Page）' },
+  { value: 'redirect', label: '重定向至指定 URL' },
+  { value: 'not_found', label: '返回 404 隐藏' },
+];
+
+const previewAdminPath = computed(() => {
+  const raw = siteForm.value.adminPath.trim();
+  return raw ? normalizeAdminPath(raw) : '/admin';
+});
+
+const previewAdminUrl = computed(() => {
+  const base = siteForm.value.publicUrl.trim().replace(/\/+$/, '');
+  return `${base}${previewAdminPath.value}`;
+});
+
+function generateRandomAdminPath() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(10);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+  siteForm.value.adminPath = `/p-${token}`;
+}
+
+async function copyAdminUrl() {
+  try {
+    await navigator.clipboard.writeText(previewAdminUrl.value);
+    toast.success('已复制后台安全入口地址');
+  } catch {
+    toast.error('复制失败，请手动选择复制');
+  }
+}
 
 const MAX_ICON_FILE_BYTES = 512 * 1024;
 const ALLOWED_ICON_MIMES = new Set([
@@ -177,6 +217,9 @@ async function load() {
       siteTitle: site.siteTitle ?? '',
       siteIconLight: site.siteIconLight ?? '',
       siteIconDark: site.siteIconDark ?? '',
+      adminPath: site.adminPath || '/admin',
+      rootPageMode: site.rootPageMode ?? 'landing',
+      rootRedirectUrl: site.rootRedirectUrl ?? '',
     };
     merchants.value = mList;
     if (!simForm.value.merchantId && mList[0]) {
@@ -242,15 +285,26 @@ async function revokeSession(id: string) {
 async function saveSite() {
   savingSite.value = true;
   try {
+    const previousAdminBase = adminBasePath.value;
     const saved = await api.put<SiteSettingsInput>('/api/admin/settings/site', siteForm.value);
     siteForm.value = {
       ...saved,
       siteTitle: saved.siteTitle ?? '',
       siteIconLight: saved.siteIconLight ?? '',
       siteIconDark: saved.siteIconDark ?? '',
+      adminPath: saved.adminPath || '/admin',
+      rootPageMode: saved.rootPageMode ?? 'landing',
+      rootRedirectUrl: saved.rootRedirectUrl ?? '',
     };
     await refreshSiteBranding();
-    toast.success('站点设置已保存');
+
+    if (saved.adminPath && saved.adminPath !== previousAdminBase) {
+      mountAdminRoutes(saved.adminPath);
+      await router.replace({ name: 'admin-settings' });
+      toast.success(`设置已保存，后台入口已切换为 ${saved.adminPath}`);
+    } else {
+      toast.success('站点设置已保存');
+    }
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '保存失败');
   } finally {
@@ -484,6 +538,104 @@ onMounted(load);
           </div>
           <div class="flex justify-end pt-1">
             <button type="button" class="btn-primary w-full sm:w-auto" :disabled="savingSite" @click="saveSite">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card-surface p-4 sm:p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-semibold">安全入口与根目录</h2>
+        <span class="text-xs text-zinc-400">支持通过环境变量 ADMIN_PATH / ROOT_PAGE_MODE 提供初始值</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+        <div class="space-y-3 min-w-0">
+          <div>
+            <FieldLabel
+              label="管理员后台安全入口"
+              tip="支持 1~3 段路径（字母、数字、-、_，如 /p-8f3a9x），禁止以 api/pay/assets/healthz 开头或与内置子路由重名。"
+            />
+            <div class="flex items-center gap-2">
+              <input
+                v-model="siteForm.adminPath"
+                type="text"
+                maxlength="80"
+                placeholder="/admin"
+                class="input-base flex-1 min-w-0 font-mono text-xs"
+              />
+              <button
+                type="button"
+                class="btn-secondary h-9 px-3 text-xs shrink-0"
+                @click="generateRandomAdminPath"
+              >
+                <span class="i-lucide-shuffle text-3.5" />
+                <span>随机生成</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <FieldLabel label="完整访问地址预览" />
+            <div class="flex items-center gap-1.5">
+              <input
+                type="text"
+                readonly
+                :value="previewAdminUrl"
+                class="input-base flex-1 min-w-0 font-mono text-xs bg-zinc-50 dark:bg-zinc-900"
+              />
+              <button
+                type="button"
+                class="btn-secondary h-9 px-2.5 shrink-0"
+                aria-label="复制后台入口地址"
+                @click="copyAdminUrl"
+              >
+                <span class="i-lucide-copy text-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <UiInfoBox tone="warn">
+            修改并保存后，旧入口（如 <code>/admin</code>）及未携带有效入口的登录认证接口将立即返回 404。请妥善收藏新地址；若不慎遗忘，可通过服务启动日志查看当前生效入口。
+          </UiInfoBox>
+        </div>
+
+        <div class="space-y-3 min-w-0 flex flex-col justify-between">
+          <div class="space-y-3">
+            <div>
+              <FieldLabel
+                label="根目录（/）访问行为"
+                tip="根目录已不再自动跳转至后台。可选择展示极简支付网关主页、302 跳转至主站或返回 404 隐藏。"
+              />
+              <UiSelect v-model="siteForm.rootPageMode" :options="rootPageModeOptions" />
+            </div>
+
+            <div v-if="siteForm.rootPageMode === 'redirect'">
+              <FieldLabel
+                label="跳转目标地址"
+                tip="访问站点根目录 / 时将 302 重定向至此地址，需以 http:// 或 https:// 开头。"
+              />
+              <input
+                v-model="siteForm.rootRedirectUrl"
+                type="url"
+                placeholder="https://example.com"
+                class="input-base font-mono text-xs"
+              />
+            </div>
+
+            <UiInfoBox v-else-if="siteForm.rootPageMode === 'landing'" tone="info">
+              访问根目录 <code>/</code> 将展示极简品牌支付网关主页与通道状态，不包含任何管理后台入口或登录引导。
+            </UiInfoBox>
+
+            <UiInfoBox v-else tone="info">
+              访问根目录 <code>/</code> 将直接返回 HTTP 404 状态与极简 404 页面，适合最大程度隐藏服务特征。
+            </UiInfoBox>
+          </div>
+
+          <div class="flex justify-end pt-1">
+            <button type="button" class="btn-primary w-full sm:w-auto" :disabled="savingSite" @click="saveSite">
+              保存访问设置
+            </button>
           </div>
         </div>
       </div>

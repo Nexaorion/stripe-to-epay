@@ -1,5 +1,12 @@
 import { eq } from 'drizzle-orm';
-import type { PublicSiteBranding, SiteSettingsInput, StripeSettingsInput } from '@stripe-to-epay/shared';
+import {
+  isValidAdminPath,
+  normalizeAdminPath,
+  rootPageModeSchema,
+  type PublicSiteBranding,
+  type SiteSettingsInput,
+  type StripeSettingsInput,
+} from '@stripe-to-epay/shared';
 import { getDb } from '../db/index.js';
 import { systemSettings } from '../db/schema.js';
 import { getEnv } from '../env.js';
@@ -48,6 +55,9 @@ export function getDefaultSiteSettings(): SiteSettingsInput {
     publicUrl: env.publicUrl,
     orderExpireMinutes: 30,
     feeLineItemDefaultLabel: '交易手续费',
+    adminPath: env.adminPath,
+    rootPageMode: env.rootPageMode,
+    rootRedirectUrl: env.rootRedirectUrl,
   };
 }
 
@@ -147,7 +157,20 @@ export async function getSiteSettings(): Promise<SiteSettingsInput> {
   const defaults = getDefaultSiteSettings();
   const [row] = await db.select().from(systemSettings).where(eq(systemSettings.key, SITE_KEY));
   if (!row) return defaults;
-  return { ...defaults, ...(row.valueJson as Partial<SiteSettingsInput>) };
+  const raw = row.valueJson as Partial<SiteSettingsInput>;
+  const rawAdminPath = typeof raw.adminPath === 'string' && raw.adminPath.trim() ? normalizeAdminPath(raw.adminPath) : '';
+  const adminPath = rawAdminPath && isValidAdminPath(rawAdminPath) ? rawAdminPath : defaults.adminPath;
+  const parsedRootMode = rootPageModeSchema.safeParse(raw.rootPageMode);
+  const rootPageMode = parsedRootMode.success ? parsedRootMode.data : defaults.rootPageMode;
+  const rootRedirectUrl =
+    typeof raw.rootRedirectUrl === 'string' ? raw.rootRedirectUrl.trim() : defaults.rootRedirectUrl;
+  return {
+    ...defaults,
+    ...raw,
+    adminPath,
+    rootPageMode,
+    rootRedirectUrl,
+  };
 }
 
 export async function saveSiteSettings(input: SiteSettingsInput): Promise<SiteSettingsInput> {
@@ -158,6 +181,9 @@ export async function saveSiteSettings(input: SiteSettingsInput): Promise<SiteSe
     siteIconLight: (input.siteIconLight ?? '').trim(),
     siteIconDark: (input.siteIconDark ?? '').trim(),
     publicUrl: input.publicUrl.replace(/\/+$/, ''),
+    adminPath: normalizeAdminPath(input.adminPath || '/admin'),
+    rootPageMode: input.rootPageMode ?? 'landing',
+    rootRedirectUrl: (input.rootRedirectUrl ?? '').trim(),
   };
   await db
     .insert(systemSettings)
@@ -195,10 +221,14 @@ function resolvePublicIconUrl(raw: string | undefined, theme: 'light' | 'dark'):
 export function buildPublicSiteBranding(site: SiteSettingsInput): PublicSiteBranding {
   const siteName = site.siteName.trim() || 'Stripe Epay Gateway';
   const siteTitle = site.siteTitle.trim() || siteName;
+  const rootPageMode = site.rootPageMode ?? 'landing';
+  const rootRedirectUrl = rootPageMode === 'redirect' ? (site.rootRedirectUrl ?? '').trim() : '';
   return {
     siteName,
     siteTitle,
     iconLightUrl: resolvePublicIconUrl(site.siteIconLight, 'light'),
     iconDarkUrl: resolvePublicIconUrl(site.siteIconDark, 'dark'),
+    rootPageMode,
+    rootRedirectUrl,
   };
 }

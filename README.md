@@ -35,7 +35,7 @@ docker compose up -d
 docker compose -f docker-compose.external-pg.yml up -d
 ```
 
-启动后访问 `http://localhost:3000/admin`，在验证器 App 中手动输入 `ADMIN_OTP_SECRET` 生成 6 位 OTP 即可进入后台；登录后可在「安全与设置」中绑定 **Passkey** 并查看 OTP 二维码。
+启动后通过安全入口访问管理后台（默认 `http://localhost:3000/admin`，若设置了 `ADMIN_PATH` 则使用自定义路径；根目录 `/` 不再自动跳转至后台），在验证器 App 中手动输入 `ADMIN_OTP_SECRET` 生成 6 位 OTP 即可进入后台绑定 **Passkey** 并查看 OTP 二维码。若不慎遗忘自定义安全入口，可通过服务启动日志（`docker compose logs app`）查看当前生效地址。
 
 > 如需更新镜像版本，执行 `docker compose pull && docker compose up -d` 即可。
 
@@ -77,6 +77,9 @@ docker compose -f docker-compose.external-pg.yml up -d
 | --- | --- | --- |
 | `ADMIN_OTP_SECRET` | 管理员 TOTP Base32 密钥 | 是 |
 | `PUBLIC_URL` | 公开访问地址 | 生产必填 |
+| `ADMIN_PATH` | 管理员后台初始安全入口（默认 `/admin`） | 否 |
+| `ROOT_PAGE_MODE` | 根目录 `/` 访问模式：`landing` / `redirect` / `not_found` | 否 |
+| `ROOT_REDIRECT_URL` | 根目录跳转目标地址（`ROOT_PAGE_MODE=redirect` 时必填） | 否 |
 | `DATABASE_URL` | PostgreSQL 连接字符串 | 二选一 |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_SSL` | PostgreSQL 分参数连接配置 | 二选一 |
 | `APP_ENCRYPTION_KEY` | 数据库加密密钥 | 否 |
