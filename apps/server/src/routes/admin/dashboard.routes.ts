@@ -1,4 +1,4 @@
-import { desc, gte } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNotNull, notInArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { fromMinorUnits } from '@stripe-to-epay/shared';
 import { getDb } from '../../db/index.js';
@@ -20,24 +20,47 @@ adminDashboardRoutes.get('/', async (c) => {
   const startOf30d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const startOf14d = new Date(now.getTime() - 13 * 24 * 60 * 60 * 1000);
 
-  const [recent30dOrders, latestOrders, merchantRows, recentWebhooks, stripeSettings, siteSettings] =
-    await Promise.all([
-      db.select().from(orders).where(gte(orders.createdAt, startOf30d)),
-      db.select().from(orders).orderBy(desc(orders.createdAt)).limit(8),
-      db.select({ id: merchants.id, name: merchants.name, pid: merchants.pid }).from(merchants),
-      db
-        .select({
-          id: stripeWebhookEvents.id,
-          eventType: stripeWebhookEvents.eventType,
-          processed: stripeWebhookEvents.processed,
-          createdAt: stripeWebhookEvents.createdAt,
-        })
-        .from(stripeWebhookEvents)
-        .orderBy(desc(stripeWebhookEvents.createdAt))
-        .limit(5),
-      getStripeSettings(),
-      getSiteSettings(),
-    ]);
+  const [
+    recent30dOrders,
+    latestOrders,
+    merchantRows,
+    recentWebhooks,
+    stripeSettings,
+    siteSettings,
+    [openReviewRow],
+    [actionableEfwRow],
+    [openDisputeRow],
+    [highRiskRow],
+  ] = await Promise.all([
+    db.select().from(orders).where(gte(orders.createdAt, startOf30d)),
+    db.select().from(orders).orderBy(desc(orders.createdAt)).limit(8),
+    db.select({ id: merchants.id, name: merchants.name, pid: merchants.pid }).from(merchants),
+    db
+      .select({
+        id: stripeWebhookEvents.id,
+        eventType: stripeWebhookEvents.eventType,
+        processed: stripeWebhookEvents.processed,
+        createdAt: stripeWebhookEvents.createdAt,
+      })
+      .from(stripeWebhookEvents)
+      .orderBy(desc(stripeWebhookEvents.createdAt))
+      .limit(5),
+    getStripeSettings(),
+    getSiteSettings(),
+    db.select({ total: count() }).from(orders).where(eq(orders.radarReviewStatus, 'open')),
+    db
+      .select({ total: count() })
+      .from(orders)
+      .where(and(eq(orders.radarEarlyFraudWarning, true), inArray(orders.status, ['paid', 'partial_refunded']))),
+    db
+      .select({ total: count() })
+      .from(orders)
+      .where(and(isNotNull(orders.disputeStatus), notInArray(orders.disputeStatus, ['won', 'lost', 'warning_closed']))),
+    db
+      .select({ total: count() })
+      .from(orders)
+      .where(inArray(orders.radarRiskLevel, ['elevated', 'highest'])),
+  ]);
 
   const merchantMap = new Map(merchantRows.map((m) => [m.id, m]));
   const isPaidStatus = (s: string) => s === 'paid' || s === 'partial_refunded' || s === 'refunded';
@@ -100,8 +123,15 @@ adminDashboardRoutes.get('/', async (c) => {
       configured: Boolean(creds.secretKey && creds.publishableKey),
       webhookConfigured: Boolean(creds.webhookSecret),
       adaptivePricingEnabled: stripeSettings.adaptivePricingEnabled,
+      advancedFraudSignalsEnabled: stripeSettings.advancedFraudSignalsEnabled,
       webhookUrl: `${siteSettings.publicUrl}/api/webhooks/stripe`,
       lastWebhookAt: recentWebhooks[0]?.createdAt.toISOString() ?? null,
+    },
+    radarAlerts: {
+      openReviews: openReviewRow?.total ?? 0,
+      actionableEfws: actionableEfwRow?.total ?? 0,
+      openDisputes: openDisputeRow?.total ?? 0,
+      highRiskOrders: highRiskRow?.total ?? 0,
     },
     kpis: {
       todayVolume: fromMinorUnits(todayVolumeMinor, currency),

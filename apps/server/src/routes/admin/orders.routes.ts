@@ -1,8 +1,9 @@
-import { and, count, desc, eq, ilike, or } from 'drizzle-orm';
+import { and, count, desc, eq, ilike, inArray, isNotNull, or } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { refundRequestSchema } from '@stripe-to-epay/shared';
+import { refundRequestSchema, type OrderRadarSnapshot } from '@stripe-to-epay/shared';
 import { getDb } from '../../db/index.js';
 import { merchants, notifyLogs, orders, refunds } from '../../db/schema.js';
+import { getActiveStripeContext } from '../../lib/stripe-client.js';
 import {
   recordAdminAudit,
   requireAdminAuth,
@@ -20,11 +21,30 @@ adminOrderRoutes.get('/', async (c) => {
   const page = Math.max(Number(c.req.query('page') || 1), 1);
   const pageSize = Math.min(Math.max(Number(c.req.query('pageSize') || 20), 1), 100);
   const status = c.req.query('status') || '';
+  const risk = c.req.query('risk') || '';
   const merchantId = c.req.query('merchantId') || '';
   const search = c.req.query('search')?.trim() || '';
 
   const filters = [];
   if (status && status !== 'all') filters.push(eq(orders.status, status));
+  if (risk === 'alerts') {
+    filters.push(
+      or(
+        eq(orders.radarReviewStatus, 'open'),
+        eq(orders.radarEarlyFraudWarning, true),
+        isNotNull(orders.disputeStatus),
+        inArray(orders.radarRiskLevel, ['elevated', 'highest']),
+      ),
+    );
+  } else if (risk === 'review_open') {
+    filters.push(eq(orders.radarReviewStatus, 'open'));
+  } else if (risk === 'efw') {
+    filters.push(eq(orders.radarEarlyFraudWarning, true));
+  } else if (risk === 'disputed') {
+    filters.push(isNotNull(orders.disputeStatus));
+  } else if (risk === 'high_risk') {
+    filters.push(inArray(orders.radarRiskLevel, ['elevated', 'highest']));
+  }
   if (merchantId && merchantId !== 'all') filters.push(eq(orders.merchantId, merchantId));
   if (search) {
     filters.push(
@@ -168,5 +188,105 @@ adminOrderRoutes.post('/:id/refund', async (c) => {
     return c.json({ ok: true, refund });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '退款失败' }, 400);
+  }
+});
+
+adminOrderRoutes.post('/:id/radar/approve-review', async (c) => {
+  const id = c.req.param('id');
+  const db = getDb();
+  const [order] = await db.select().from(orders).where(eq(orders.id, id));
+  if (!order) return c.json({ error: '订单不存在' }, 404);
+  if (order.radarReviewStatus !== 'open' && order.notifyStatus !== 'held') {
+    return c.json({ error: '当前订单没有待批准的 Radar 审核' }, 400);
+  }
+
+  const reviewId = order.radarSnapshot?.review?.id;
+  if (reviewId && order.radarSnapshot?.review?.open !== false) {
+    try {
+      const { stripe } = await getActiveStripeContext();
+      await stripe.reviews.approve(reviewId);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : '调用 Stripe 批准审核失败' }, 400);
+    }
+  }
+
+  const nextSnapshot: OrderRadarSnapshot = {
+    ...(order.radarSnapshot ?? {}),
+    ...(order.radarSnapshot?.review
+      ? {
+          review: {
+            ...order.radarSnapshot.review,
+            open: false,
+            closedReason: 'approved',
+            closedAt: new Date().toISOString(),
+          },
+        }
+      : {}),
+  };
+
+  const shouldNotify = order.status === 'paid' && order.notifyStatus === 'held';
+  await db
+    .update(orders)
+    .set({
+      radarReviewStatus: 'approved',
+      radarSnapshot: nextSnapshot,
+      ...(shouldNotify ? { notifyStatus: 'pending', nextNotifyAt: new Date() } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(orders.id, order.id));
+
+  let notifyRes: Awaited<ReturnType<typeof dispatchMerchantNotify>> | null = null;
+  if (shouldNotify) {
+    notifyRes = await dispatchMerchantNotify(order.id);
+  }
+
+  await recordAdminAudit(c, 'order.radar_approve_review', 'order', id, {
+    reviewId: reviewId ?? null,
+    releasedNotify: shouldNotify,
+  });
+
+  return c.json({ ok: true, releasedNotify: shouldNotify, notify: notifyRes });
+});
+
+adminOrderRoutes.post('/:id/radar/refund-fraud', async (c) => {
+  const id = c.req.param('id');
+  const db = getDb();
+  const [order] = await db.select().from(orders).where(eq(orders.id, id));
+  if (!order) return c.json({ error: '订单不存在' }, 404);
+
+  try {
+    const refund = await createOrderRefund({
+      orderId: id,
+      includeFee: true,
+      reason: 'fraudulent',
+    });
+
+    if (order.radarReviewStatus === 'open' && order.radarSnapshot?.review) {
+      const nextSnapshot: OrderRadarSnapshot = {
+        ...order.radarSnapshot,
+        review: {
+          ...order.radarSnapshot.review,
+          open: false,
+          closedReason: 'refunded_as_fraud',
+          closedAt: new Date().toISOString(),
+        },
+      };
+      await db
+        .update(orders)
+        .set({
+          radarReviewStatus: 'refunded_as_fraud',
+          radarSnapshot: nextSnapshot,
+          updatedAt: new Date(),
+        })
+        .where(eq(orders.id, id));
+    }
+
+    await recordAdminAudit(c, 'order.radar_refund_fraud', 'order', id, {
+      refundNo: refund.refundNo,
+      amountMinor: refund.amountMinor,
+    });
+    return c.json({ ok: true, refund });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '欺诈退款失败' }, 400);
   }
 });

@@ -9,6 +9,7 @@ import {
   normalizeOptionalEmail,
   siteIconSchema,
   siteSettingsSchema,
+  stripeSettingsSchema,
   type SiteSettingsInput,
 } from '@stripe-to-epay/shared';
 import { Hono } from 'hono';
@@ -28,13 +29,17 @@ import { buildPublicSiteBranding, parseIconDataUrl } from './services/settings.s
 describe('app routes and crypto', () => {
   const app = createApp();
 
-  it('serves /healthz with Stripe-compatible CSP header', async () => {
+  it('serves /healthz with Stripe-compatible CSP header including Radar & hCaptcha origins', async () => {
     const res = await app.request('/healthz');
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean };
     expect(body.ok).toBe(true);
     const csp = res.headers.get('content-security-policy') || '';
     expect(csp).toContain('https://*.stripe.com');
+    expect(csp).toContain('https://m.stripe.network');
+    expect(csp).toContain('https://*.js.stripe.com');
+    expect(csp).toContain('https://hcaptcha.com');
+    expect(csp).toContain('https://*.hcaptcha.com');
   });
 
   it('rejects unauthenticated admin API calls', async () => {
@@ -503,5 +508,103 @@ describe('customer email normalization', () => {
     expect(normalizeOptionalEmail('not-an-email')).toBe('');
     expect(normalizeOptionalEmail('bad email@example.com')).toBe('');
     expect(normalizeOptionalEmail(`${'a'.repeat(250)}@example.com`)).toBe('');
+  });
+});
+
+describe('Stripe Radar preloading and settings schema', () => {
+  let tmpDir = '';
+
+  const baseSite: SiteSettingsInput = {
+    siteName: 'Acme Pay',
+    siteTitle: 'Acme Pay Gateway',
+    siteIconLight: '',
+    siteIconDark: '',
+    publicUrl: 'https://pay.example.com',
+    orderExpireMinutes: 30,
+    feeLineItemDefaultLabel: '手续费',
+    adminPath: '/p-radar88',
+    rootPageMode: 'landing',
+    rootRedirectUrl: '',
+  };
+
+  beforeAll(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'se-radar-test-'));
+    fs.writeFileSync(
+      path.join(tmpDir, 'index.html'),
+      '<!doctype html><html><head><title>Default</title><link rel="icon" href="/favicon.svg" /></head><body><div id="app"></div></body></html>',
+      'utf8',
+    );
+  });
+
+  afterAll(() => {
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('injects Stripe.js into cashier and landing pages according to advancedFraudSignalsEnabled, never into admin pages', async () => {
+    const enabledApp = createApp({
+      staticDir: tmpDir,
+      loadSiteSettings: async () => baseSite,
+      loadStripeSettings: async () => ({ advancedFraudSignalsEnabled: true }),
+    });
+
+    const cashierHtml = await (await enabledApp.request('/pay/SE202611290001')).text();
+    expect(cashierHtml).toContain('<script async src="https://js.stripe.com/endive/stripe.js"></script>');
+
+    const landingHtml = await (await enabledApp.request('/')).text();
+    expect(landingHtml).toContain('<script async src="https://js.stripe.com/endive/stripe.js"></script>');
+
+    const adminHtml = await (await enabledApp.request('/p-radar88/orders')).text();
+    expect(adminHtml).not.toContain('js.stripe.com');
+
+    const disabledApp = createApp({
+      staticDir: tmpDir,
+      loadSiteSettings: async () => baseSite,
+      loadStripeSettings: async () => ({ advancedFraudSignalsEnabled: false }),
+    });
+    const disabledCashierHtml = await (await disabledApp.request('/pay/SE202611290001')).text();
+    expect(disabledCashierHtml).toContain(
+      '<script async src="https://js.stripe.com/endive/stripe.js?advancedFraudSignals=false"></script>',
+    );
+  });
+
+  it('provides Radar defaults and rejects blocking all card funding types or all card brands', () => {
+    const valid = stripeSettingsSchema.parse({
+      mode: 'test',
+      inputCurrency: 'cny',
+      settlementCurrency: 'usd',
+      exchangeRateMode: 'auto',
+      fixedExchangeRate: 0.14,
+      rateMarkupPercent: 0,
+      adaptivePricingEnabled: true,
+      excludedPaymentMethodTypes: [],
+      expressCheckoutEnabled: true,
+      billingAddressCollection: 'auto',
+      automaticTaxEnabled: false,
+      appearanceTheme: 'stripe',
+      accentColor: '#0f172a',
+    });
+
+    expect(valid.advancedFraudSignalsEnabled).toBe(true);
+    expect(valid.showFraudPrivacyNotice).toBe(true);
+    expect(valid.customerCreation).toBe('if_required');
+    expect(valid.cardRequestThreeDSecure).toBe('automatic');
+    expect(valid.cardFundingTypesBlocked).toEqual([]);
+    expect(valid.cardBrandsBlocked).toEqual([]);
+    expect(valid.holdNotifyOnRadarReview).toBe(false);
+    expect(valid.autoRefundOnEarlyFraudWarning).toBe(false);
+
+    const allFundingBlocked = stripeSettingsSchema.safeParse({
+      ...valid,
+      cardFundingTypesBlocked: ['credit', 'debit', 'prepaid'],
+    });
+    expect(allFundingBlocked.success).toBe(false);
+
+    const allBrandsBlocked = stripeSettingsSchema.safeParse({
+      ...valid,
+      cardBrandsBlocked: ['visa', 'mastercard', 'american_express', 'discover_global_network'],
+    });
+    expect(allBrandsBlocked.success).toBe(false);
   });
 });

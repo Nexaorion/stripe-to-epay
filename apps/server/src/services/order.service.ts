@@ -9,6 +9,7 @@ import {
   type FeeComparisonOp,
   type FeeBearer,
   type FeeRuleInput,
+  type OrderRadarSnapshot,
 } from '@stripe-to-epay/shared';
 import { getDb } from '../db/index.js';
 import { feeRules, merchants, orders, paymentChannelMappings } from '../db/schema.js';
@@ -17,6 +18,106 @@ import { resolveExchangeRate } from '../lib/exchange-rate.js';
 import { getActiveStripeContext } from '../lib/stripe-client.js';
 import { dispatchMerchantNotify } from './notify.service.js';
 import { getSiteSettings, getStripeSettings } from './settings.service.js';
+
+function sanitizeMetadataValue(val: string | undefined | null, maxLen = 200): string | undefined {
+  if (!val) return undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
+function buildCompactMetadata(entries: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(entries)) {
+    const clean = sanitizeMetadataValue(v);
+    if (clean !== undefined) out[k] = clean;
+  }
+  return out;
+}
+
+export function extractRadarSnapshotFromCharge(
+  charge: Stripe.Charge,
+  existing?: OrderRadarSnapshot | null,
+): {
+  radarRiskLevel: string | null;
+  radarRiskScore: number | null;
+  radarReviewStatus: string | null;
+  radarSnapshot: OrderRadarSnapshot;
+} {
+  const nextSnapshot: OrderRadarSnapshot = { ...(existing ?? {}) };
+  const outcome = charge.outcome;
+
+  if (outcome) {
+    nextSnapshot.outcome = {
+      type: outcome.type ?? null,
+      reason: outcome.reason ?? null,
+      riskLevel: outcome.risk_level ?? null,
+      riskScore: typeof outcome.risk_score === 'number' ? outcome.risk_score : null,
+      networkStatus: outcome.network_status ?? null,
+      sellerMessage: outcome.seller_message ?? null,
+      rule: typeof outcome.rule === 'string' ? outcome.rule : (outcome.rule?.id ?? null),
+    };
+  }
+
+  const cardDetails = charge.payment_method_details?.card;
+  if (cardDetails) {
+    nextSnapshot.card = {
+      brand: cardDetails.brand ?? null,
+      last4: cardDetails.last4 ?? null,
+      funding: cardDetails.funding ?? null,
+      country: cardDetails.country ?? null,
+      cvcCheck: cardDetails.checks?.cvc_check ?? null,
+      addressLine1Check: cardDetails.checks?.address_line1_check ?? null,
+      addressPostalCodeCheck: cardDetails.checks?.address_postal_code_check ?? null,
+      threeDSecure: cardDetails.three_d_secure
+        ? {
+            result: cardDetails.three_d_secure.result ?? null,
+            authenticationFlow: cardDetails.three_d_secure.authentication_flow ?? null,
+            version: cardDetails.three_d_secure.version ?? null,
+            eci: cardDetails.three_d_secure.electronic_commerce_indicator ?? null,
+          }
+        : null,
+    };
+  }
+
+  let radarReviewStatus: string | null = existing?.review
+    ? existing.review.open
+      ? 'open'
+      : (existing.review.closedReason ?? 'closed')
+    : null;
+
+  if (charge.review) {
+    if (typeof charge.review === 'string') {
+      const stillOpen = !existing?.review?.closedReason;
+      nextSnapshot.review = {
+        ...(existing?.review ?? {}),
+        id: charge.review,
+        open: stillOpen,
+      };
+      radarReviewStatus = stillOpen ? 'open' : (existing?.review?.closedReason ?? 'closed');
+    } else {
+      const reviewObj = charge.review;
+      nextSnapshot.review = {
+        id: reviewObj.id,
+        open: reviewObj.open,
+        reason: reviewObj.opened_reason ?? reviewObj.reason ?? null,
+        closedReason: reviewObj.closed_reason ?? null,
+        openedAt: new Date(reviewObj.created * 1000).toISOString(),
+        closedAt: !reviewObj.open ? (existing?.review?.closedAt ?? new Date().toISOString()) : null,
+      };
+      radarReviewStatus = reviewObj.open ? 'open' : (reviewObj.closed_reason ?? 'closed');
+    }
+  } else if (outcome?.type === 'manual_review' && !radarReviewStatus) {
+    radarReviewStatus = 'open';
+  }
+
+  return {
+    radarRiskLevel: outcome?.risk_level ?? null,
+    radarRiskScore: typeof outcome?.risk_score === 'number' ? outcome.risk_score : null,
+    radarReviewStatus,
+    radarSnapshot: nextSnapshot,
+  };
+}
 
 export async function loadFeeRules(): Promise<FeeRuleInput[]> {
   const db = getDb();
@@ -354,6 +455,24 @@ export async function ensureStripeCheckoutSession(
   const stripeExpiresAt = Math.max(minExpireEpoch, Math.min(orderExpireEpoch, Math.floor(Date.now() / 1000) + 23 * 3600));
 
   const lockedEmail = normalizeOptionalEmail(order.customerEmail);
+  const [merchantRow] = await db
+    .select({ pid: merchants.pid, name: merchants.name })
+    .from(merchants)
+    .where(eq(merchants.id, order.merchantId));
+
+  const sharedMetadata = buildCompactMetadata({
+    order_id: order.id,
+    trade_no: order.tradeNo,
+    out_trade_no: order.outTradeNo,
+    merchant_id: order.merchantId,
+    merchant_pid: merchantRow?.pid,
+    merchant_name: merchantRow?.name,
+    epay_protocol: order.protocol,
+    original_amount: String(fromMinorUnits(order.originalAmountMinor, order.originalCurrency)),
+    original_currency: order.originalCurrency,
+    client_ip: order.clientIp,
+    customer_email: lockedEmail,
+  });
 
   const sessionParams: Stripe.Checkout.SessionCreateParams = {
     ui_mode: 'elements',
@@ -365,26 +484,46 @@ export async function ensureStripeCheckoutSession(
     billing_address_collection: settings.billingAddressCollection,
     automatic_tax: { enabled: settings.automaticTaxEnabled },
     integration_identifier: `stripe_epay_gw_${randomLetters(8)}`,
+    ...(settings.customerCreation === 'always' ? { customer_creation: 'always' } : {}),
+    ...(settings.nameCollectionEnabled ? { name_collection: { individual: { enabled: true } } } : {}),
+    ...(settings.phoneNumberCollectionEnabled ? { phone_number_collection: { enabled: true } } : {}),
     ...(lockedEmail ? { customer_email: lockedEmail } : {}),
-    metadata: {
-      order_id: order.id,
-      trade_no: order.tradeNo,
-      out_trade_no: order.outTradeNo,
-      merchant_id: order.merchantId,
-      ...(lockedEmail ? { customer_email: lockedEmail } : {}),
-    },
+    metadata: sharedMetadata,
     payment_intent_data: {
-      metadata: {
-        order_id: order.id,
-        trade_no: order.tradeNo,
-        out_trade_no: order.outTradeNo,
-        ...(lockedEmail ? { customer_email: lockedEmail } : {}),
-      },
+      metadata: sharedMetadata,
       ...(settings.statementDescriptorSuffix
         ? { statement_descriptor_suffix: settings.statementDescriptorSuffix }
         : {}),
     },
   };
+
+  if (!excluded.includes('card')) {
+    const cardOptions: Stripe.Checkout.SessionCreateParams.PaymentMethodOptions.Card = {};
+    if (settings.cardRequestThreeDSecure && settings.cardRequestThreeDSecure !== 'automatic') {
+      cardOptions.request_three_d_secure = settings.cardRequestThreeDSecure;
+    }
+    const brandsBlocked = (settings.cardBrandsBlocked ?? []).filter(Boolean);
+    const fundingBlocked = (settings.cardFundingTypesBlocked ?? []).filter(Boolean);
+    if (brandsBlocked.length > 0 || fundingBlocked.length > 0) {
+      cardOptions.restrictions = {
+        ...(brandsBlocked.length > 0
+          ? {
+              brands_blocked:
+                brandsBlocked as Stripe.Checkout.SessionCreateParams.PaymentMethodOptions.Card.Restrictions.BrandsBlocked[],
+            }
+          : {}),
+        ...(fundingBlocked.length > 0
+          ? {
+              funding_types_blocked:
+                fundingBlocked as Stripe.Checkout.SessionCreateParams.PaymentMethodOptions.Card.Restrictions.FundingTypesBlocked[],
+            }
+          : {}),
+      };
+    }
+    if (Object.keys(cardOptions).length > 0) {
+      sessionParams.payment_method_options = { card: cardOptions };
+    }
+  }
 
   if (pmcId) {
     sessionParams.payment_method_configuration = pmcId;
@@ -445,22 +584,44 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
       : session.payment_intent?.id ?? null;
 
   let paymentMethodType: string | null = null;
-  if (piId) {
-    try {
-      const { stripe } = await getActiveStripeContext();
-      const pi = await stripe.paymentIntents.retrieve(piId, { expand: ['payment_method'] });
-      if (pi.payment_method && typeof pi.payment_method !== 'string') {
-        paymentMethodType = pi.payment_method.type;
+  let radarData: ReturnType<typeof extractRadarSnapshotFromCharge> | null = null;
+  let holdNotifyOnRadarReview = false;
+
+  try {
+    const { stripe, settings } = await getActiveStripeContext();
+    holdNotifyOnRadarReview = Boolean(settings.holdNotifyOnRadarReview);
+
+    if (piId) {
+      let pi: Stripe.PaymentIntent | null = null;
+      try {
+        pi = await stripe.paymentIntents.retrieve(piId, {
+          expand: ['payment_method', 'latest_charge', 'latest_charge.review'],
+        });
+      } catch {
+        // Restricted keys without Charges:Read / Reviews:Read fall back cleanly.
+        pi = await stripe.paymentIntents.retrieve(piId, { expand: ['payment_method'] }).catch(() => null);
       }
-    } catch {
-      // Non-fatal; fallback to selectedMethodKey.
+      if (pi) {
+        if (pi.payment_method && typeof pi.payment_method !== 'string') {
+          paymentMethodType = pi.payment_method.type;
+        }
+        if (pi.latest_charge && typeof pi.latest_charge !== 'string') {
+          radarData = extractRadarSnapshotFromCharge(pi.latest_charge, order.radarSnapshot);
+        }
+      }
     }
+  } catch {
+    // Non-fatal; fallback to selectedMethodKey and existing order state.
   }
 
   const adaptiveCurrency = session.currency && session.currency.toLowerCase() !== order.settlementCurrency
     ? session.currency.toLowerCase()
     : null;
   const adaptiveAmountMinor = adaptiveCurrency && session.amount_total != null ? session.amount_total : null;
+
+  const isUnderOpenReview =
+    radarData?.radarReviewStatus === 'open' || radarData?.radarSnapshot.outcome?.type === 'manual_review';
+  const shouldHoldNotify = holdNotifyOnRadarReview && isUnderOpenReview;
 
   await db
     .update(orders)
@@ -471,15 +632,25 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
       stripePaymentMethodType: paymentMethodType ?? order.selectedMethodKey ?? 'card',
       adaptiveCurrency,
       adaptiveAmountMinor,
-      notifyStatus: 'pending',
-      nextNotifyAt: new Date(),
+      ...(radarData
+        ? {
+            radarRiskLevel: radarData.radarRiskLevel,
+            radarRiskScore: radarData.radarRiskScore,
+            radarReviewStatus: radarData.radarReviewStatus ?? (isUnderOpenReview ? 'open' : null),
+            radarSnapshot: radarData.radarSnapshot,
+          }
+        : {}),
+      notifyStatus: shouldHoldNotify ? 'held' : 'pending',
+      nextNotifyAt: shouldHoldNotify ? null : new Date(),
       updatedAt: new Date(),
     })
     .where(eq(orders.id, order.id));
 
-  void dispatchMerchantNotify(order.id).catch((err) => {
-    console.error('[notify] initial dispatch failed:', err);
-  });
+  if (!shouldHoldNotify) {
+    void dispatchMerchantNotify(order.id).catch((err) => {
+      console.error('[notify] initial dispatch failed:', err);
+    });
+  }
 
   return true;
 }
@@ -500,6 +671,38 @@ export async function syncOrderWithStripe(orderId: string) {
       .update(orders)
       .set({ status: 'expired', updatedAt: new Date() })
       .where(eq(orders.id, order.id));
+  } else if (
+    (order.status === 'paid' || order.status === 'partial_refunded' || order.status === 'refunded') &&
+    order.stripePaymentIntentId
+  ) {
+    try {
+      const pi = await stripe.paymentIntents.retrieve(order.stripePaymentIntentId, {
+        expand: ['latest_charge', 'latest_charge.review'],
+      });
+      if (pi.latest_charge && typeof pi.latest_charge !== 'string') {
+        const radarData = extractRadarSnapshotFromCharge(pi.latest_charge, order.radarSnapshot);
+        const releaseHeld = order.notifyStatus === 'held' && radarData.radarReviewStatus === 'approved';
+        await db
+          .update(orders)
+          .set({
+            radarRiskLevel: radarData.radarRiskLevel,
+            radarRiskScore: radarData.radarRiskScore,
+            radarReviewStatus: radarData.radarReviewStatus,
+            radarSnapshot: radarData.radarSnapshot,
+            ...(releaseHeld ? { notifyStatus: 'pending', nextNotifyAt: new Date() } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(orders.id, order.id));
+
+        if (releaseHeld) {
+          void dispatchMerchantNotify(order.id).catch((err) => {
+            console.error('[notify] held release dispatch failed:', err);
+          });
+        }
+      }
+    } catch {
+      // Non-fatal if restricted key lacks Charges:Read / Reviews:Read.
+    }
   }
 
   const [fresh] = await db.select().from(orders).where(eq(orders.id, order.id));
