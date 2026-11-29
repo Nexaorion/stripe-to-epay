@@ -80,6 +80,7 @@ docker compose -f docker-compose.external-pg.yml up -d
 | `ADMIN_PATH` | 管理员后台初始安全入口（默认 `/admin`） | 否 |
 | `ROOT_PAGE_MODE` | 根目录 `/` 访问模式：`landing` / `redirect` / `not_found` | 否 |
 | `ROOT_REDIRECT_URL` | 根目录跳转目标地址（`ROOT_PAGE_MODE=redirect` 时必填） | 否 |
+| `TRUSTED_PROXY_IPS` | 可信反向代理 IP/CIDR 列表（逗号分隔，支持 `loopback`/`private`） | 否 |
 | `DATABASE_URL` | PostgreSQL 连接字符串 | 二选一 |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_SSL` | PostgreSQL 分参数连接配置 | 二选一 |
 | `APP_ENCRYPTION_KEY` | 数据库加密密钥 | 否 |

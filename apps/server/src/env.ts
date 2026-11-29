@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   adminPathSchema,
+  isSelfRootRedirect,
   rootPageModeSchema,
   rootRedirectUrlSchema,
   type RootPageMode,
@@ -18,6 +19,7 @@ export interface AppEnv {
   adminPath: string;
   rootPageMode: RootPageMode;
   rootRedirectUrl: string;
+  trustedProxies: string[];
   database: DatabaseConfig;
   adminOtpSecret: string;
   appEncryptionKey: string;
@@ -105,6 +107,17 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
   if (rootPageModeParsed.data === 'redirect' && !rootRedirectUrlParsed.data) {
     throw new Error('ROOT_REDIRECT_URL is required when ROOT_PAGE_MODE is "redirect".');
   }
+  if (
+    rootPageModeParsed.data === 'redirect' &&
+    isSelfRootRedirect(rootRedirectUrlParsed.data, publicUrl)
+  ) {
+    throw new Error('ROOT_REDIRECT_URL must not resolve to PUBLIC_URL (would cause a redirect loop).');
+  }
+
+  const trustedProxies = (raw.TRUSTED_PROXY_IPS ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 
   // Derive a stable 32-byte key from APP_ENCRYPTION_KEY or fallback deterministically from ADMIN_OTP_SECRET.
   const keySeed = raw.APP_ENCRYPTION_KEY?.trim() || `fallback:${adminOtpSecret}`;
@@ -117,6 +130,7 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
     adminPath: adminPathParsed.data,
     rootPageMode: rootPageModeParsed.data,
     rootRedirectUrl: rootRedirectUrlParsed.data,
+    trustedProxies,
     database: resolveDatabaseConfig(raw),
     adminOtpSecret: adminOtpSecret.replace(/\s+/g, '').toUpperCase(),
     appEncryptionKey,

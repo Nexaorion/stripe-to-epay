@@ -1,7 +1,7 @@
 import { extractCandidateAdminBase, normalizeAdminPath } from '@stripe-to-epay/shared';
 import { ref } from 'vue';
 import { createRouter, createWebHistory } from 'vue-router';
-import { api, setActiveAdminEntry } from '../api/client';
+import { api, ApiError, setActiveAdminEntry } from '../api/client';
 
 let cachedAuthChecked = false;
 let cachedAuthenticated = false;
@@ -83,8 +83,15 @@ async function verifyAdminEntry(candidateBase: string): Promise<boolean> {
       headers: { 'X-Admin-Entry': candidateBase },
     });
     return true;
-  } catch {
-    rejectedEntries.set(candidateBase, Date.now());
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.status === 404) {
+        rejectedEntries.set(candidateBase, Date.now());
+      } else if (err.status === 429) {
+        // Throttled by the server probe limiter; do not cache the path as invalid.
+        return false;
+      }
+    }
     return false;
   }
 }

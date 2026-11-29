@@ -17,18 +17,13 @@ export function setActiveAdminEntry(entry: string): void {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((init?.headers as Record<string, string> | undefined) ?? {}),
-  };
+  const headers = new Headers(init?.headers);
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
 
-  if (
-    path.startsWith('/api/admin/auth/') &&
-    activeAdminEntry &&
-    !headers['X-Admin-Entry'] &&
-    !headers['x-admin-entry']
-  ) {
-    headers['X-Admin-Entry'] = activeAdminEntry;
+  if (path.startsWith('/api/admin/auth/') && activeAdminEntry && !headers.has('X-Admin-Entry')) {
+    headers.set('X-Admin-Entry', activeAdminEntry);
   }
 
   const res = await fetch(path, {

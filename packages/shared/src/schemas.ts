@@ -219,6 +219,34 @@ export const rootRedirectUrlSchema = z
     { message: '根目录跳转地址需为有效的 http(s):// 链接' },
   );
 
+function normalizeComparableUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin.toLowerCase()}${cleanPath}${parsed.search}${parsed.hash}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+export function isSelfRootRedirect(redirectUrl: string, publicUrl: string): boolean {
+  const target = normalizeComparableUrl(redirectUrl);
+  const pub = normalizeComparableUrl(publicUrl);
+  if (!target || !pub) return false;
+  if (target === pub) return true;
+  try {
+    const parsedTarget = new URL(redirectUrl.trim());
+    const parsedPub = new URL(publicUrl.trim());
+    const targetPath = parsedTarget.pathname.replace(/\/+$/, '');
+    const pubPath = parsedPub.pathname.replace(/\/+$/, '');
+    return parsedTarget.origin.toLowerCase() === parsedPub.origin.toLowerCase() && targetPath === pubPath;
+  } catch {
+    return false;
+  }
+}
+
 export const siteSettingsSchema = z
   .object({
     siteName: z.string().trim().min(1).max(60),
@@ -233,12 +261,20 @@ export const siteSettingsSchema = z
     rootRedirectUrl: rootRedirectUrlSchema.default(''),
   })
   .superRefine((data, ctx) => {
-    if (data.rootPageMode === 'redirect' && !data.rootRedirectUrl.trim()) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rootRedirectUrl'],
-        message: '选择重定向模式时请填写有效的跳转目标地址',
-      });
+    if (data.rootPageMode === 'redirect') {
+      if (!data.rootRedirectUrl.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rootRedirectUrl'],
+          message: '选择重定向模式时请填写有效的跳转目标地址',
+        });
+      } else if (isSelfRootRedirect(data.rootRedirectUrl, data.publicUrl)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rootRedirectUrl'],
+          message: '根目录跳转地址不能指向网关自身的公开访问地址，否则会导致重定向循环',
+        });
+      }
     }
   });
 

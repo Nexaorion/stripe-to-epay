@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watchEffect } from 'vue';
+import { computed, onMounted, ref, watch, watchEffect } from 'vue';
 import BrandMark from '../../components/ui/BrandMark.vue';
 import { useSiteBranding } from '../../composables/useSiteBranding';
 import { useTheme } from '../../composables/useTheme';
@@ -45,8 +45,12 @@ watchEffect(() => {
   }
 });
 
-onMounted(async () => {
-  if (branding.value.rootPageMode !== 'landing') return;
+let healthCheckStarted = false;
+let mounted = false;
+
+async function checkGatewayHealth() {
+  if (healthCheckStarted) return;
+  healthCheckStarted = true;
   try {
     const res = await fetch('/healthz', { cache: 'no-store' });
     if (res.ok) {
@@ -57,6 +61,22 @@ onMounted(async () => {
     }
   } catch {
     gatewayStatus.value = 'degraded';
+  }
+}
+
+watch(
+  () => branding.value.rootPageMode,
+  (mode) => {
+    if (mounted && mode === 'landing') {
+      void checkGatewayHealth();
+    }
+  },
+);
+
+onMounted(() => {
+  mounted = true;
+  if (branding.value.rootPageMode === 'landing') {
+    void checkGatewayHealth();
   }
 });
 </script>

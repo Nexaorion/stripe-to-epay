@@ -3,6 +3,7 @@ import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import {
   isAdminPagePath,
+  isSelfRootRedirect,
   type PublicSiteBranding,
   type SiteSettingsInput,
 } from '@stripe-to-epay/shared';
@@ -112,20 +113,30 @@ export function createApp(options?: {
       }
 
       const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+      const reqPath = c.req.path;
       let site: SiteSettingsInput;
       try {
         site = await loadSiteSettings();
       } catch {
-        return c.html(rawHtml);
+        if (CASHIER_PAGE_REGEX.test(reqPath)) {
+          c.header('X-Robots-Tag', 'noindex, nofollow');
+          return c.html(rawHtml);
+        }
+        c.header('Cache-Control', 'no-store');
+        return c.text('Service Unavailable', 503);
       }
 
       const branding = buildPublicSiteBranding(site);
-      const reqPath = c.req.path;
 
       if (reqPath === '/') {
-        if (site.rootPageMode === 'redirect' && site.rootRedirectUrl.trim()) {
+        const redirectTarget = site.rootRedirectUrl.trim();
+        if (
+          site.rootPageMode === 'redirect' &&
+          redirectTarget &&
+          !isSelfRootRedirect(redirectTarget, site.publicUrl)
+        ) {
           c.header('Cache-Control', 'no-store');
-          return c.redirect(site.rootRedirectUrl.trim(), 302);
+          return c.redirect(redirectTarget, 302);
         }
         if (site.rootPageMode === 'not_found') {
           c.header('Cache-Control', 'no-store');

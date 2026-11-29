@@ -5,14 +5,24 @@ import {
   adminPathSchema,
   extractCandidateAdminBase,
   isAdminPagePath,
+  isSelfRootRedirect,
   normalizeOptionalEmail,
   siteIconSchema,
   siteSettingsSchema,
   type SiteSettingsInput,
 } from '@stripe-to-epay/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp, injectSiteBrandingHtml } from './app.js';
 import { decryptSecret, encryptSecret, sha256Hex } from './lib/crypto.js';
+import {
+  checkAuthRateLimit,
+  checkEntryProbeRateLimit,
+  createRequireAdminEntry,
+  getClientIp,
+  resetAuthRateLimit,
+  resetEntryProbeRateLimits,
+} from './middleware/admin-auth.js';
 import { buildPublicSiteBranding, parseIconDataUrl } from './services/settings.service.js';
 
 describe('app routes and crypto', () => {
@@ -299,6 +309,160 @@ describe('custom admin security entry and root page modes', () => {
     });
     // Passed the entry guard and hit TOTP validation (400 missing code instead of 404).
     expect(validHeaderTotp.status).toBe(400);
+  });
+
+  it('rejects self-referencing rootRedirectUrl in schema and avoids loop at runtime', async () => {
+    expect(isSelfRootRedirect('https://pay.example.com/', 'https://pay.example.com')).toBe(true);
+    expect(isSelfRootRedirect('https://shop.example.com/', 'https://pay.example.com')).toBe(false);
+
+    const selfLoopResult = siteSettingsSchema.safeParse({
+      siteName: 'Acme Pay',
+      publicUrl: 'https://pay.example.com',
+      orderExpireMinutes: 30,
+      feeLineItemDefaultLabel: '手续费',
+      rootPageMode: 'redirect',
+      rootRedirectUrl: 'https://pay.example.com/',
+    });
+    expect(selfLoopResult.success).toBe(false);
+    expect(selfLoopResult.error?.issues[0]?.path).toEqual(['rootRedirectUrl']);
+
+    const validExternalResult = siteSettingsSchema.safeParse({
+      siteName: 'Acme Pay',
+      publicUrl: 'https://pay.example.com',
+      orderExpireMinutes: 30,
+      feeLineItemDefaultLabel: '手续费',
+      rootPageMode: 'redirect',
+      rootRedirectUrl: 'https://shop.example.com/',
+    });
+    expect(validExternalResult.success).toBe(true);
+
+    const selfRedirectApp = createApp({
+      staticDir: tmpDir,
+      loadSiteSettings: async () => ({
+        ...baseSite,
+        rootPageMode: 'redirect',
+        rootRedirectUrl: 'https://pay.example.com/',
+      }),
+    });
+    const res = await selfRedirectApp.request('/');
+    expect(res.status).not.toBe(302);
+  });
+
+  it('returns uncached 503 on / and unknown routes when settings fail to load, keeping cashier fallback', async () => {
+    const failingApp = createApp({
+      staticDir: tmpDir,
+      loadSiteSettings: async () => {
+        throw new Error('DB down');
+      },
+    });
+
+    const rootRes = await failingApp.request('/');
+    expect(rootRes.status).toBe(503);
+    expect(rootRes.headers.get('cache-control')).toBe('no-store');
+
+    const otherRes = await failingApp.request('/admin');
+    expect(otherRes.status).toBe(503);
+    expect(otherRes.headers.get('cache-control')).toBe('no-store');
+
+    const cashierRes = await failingApp.request('/pay/SE202611290001');
+    expect(cashierRes.status).toBe(200);
+    expect(cashierRes.headers.get('x-robots-tag')).toContain('noindex');
+    expect(await cashierRes.text()).toContain('<div id="app"></div>');
+  });
+});
+
+describe('admin entry middleware rate limit and trusted proxy IP resolution', () => {
+  afterEach(() => {
+    resetEntryProbeRateLimits();
+    resetAuthRateLimit('203.0.113.10');
+    vi.useRealTimers();
+  });
+
+  it('rejects missing headers and applies probe rate limit before calling loadSiteSettings', async () => {
+    resetEntryProbeRateLimits();
+    let settingsLoads = 0;
+    const guard = createRequireAdminEntry(async () => {
+      settingsLoads += 1;
+      return { adminPath: '/p-secret88' };
+    });
+
+    const app = new Hono();
+    app.get('/probe', guard, (c) => c.json({ ok: true }));
+
+    const missingRes = await app.request('/probe');
+    expect(missingRes.status).toBe(404);
+    expect(settingsLoads).toBe(0);
+
+    for (let i = 0; i < 30; i += 1) {
+      const res = await app.request('/probe', {
+        headers: { 'X-Admin-Entry': '/wrong-path' },
+      });
+      expect(res.status).toBe(404);
+    }
+    expect(settingsLoads).toBe(30);
+
+    const limitedRes = await app.request('/probe', {
+      headers: { 'X-Admin-Entry': '/wrong-path' },
+    });
+    expect(limitedRes.status).toBe(429);
+    expect(settingsLoads).toBe(30);
+
+    // Auth credential-attempt budget remains independent from the probe limit.
+    expect(checkAuthRateLimit('unknown')).toBe(true);
+  });
+
+  it('purges all expired probe buckets regardless of which key is requested next', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+    resetEntryProbeRateLimits();
+
+    for (let i = 0; i < 5; i += 1) {
+      expect(checkEntryProbeRateLimit('198.51.100.1', 5, 1000)).toBe(true);
+    }
+    expect(checkEntryProbeRateLimit('198.51.100.1', 5, 1000)).toBe(false);
+
+    vi.advanceTimersByTime(1500);
+    // Requesting a completely different IP cleans expired entries too.
+    expect(checkEntryProbeRateLimit('198.51.100.2', 5, 1000)).toBe(true);
+
+    // Rewind check: old key starts fresh with full limit.
+    for (let i = 0; i < 5; i += 1) {
+      expect(checkEntryProbeRateLimit('198.51.100.1', 5, 1000)).toBe(true);
+    }
+  });
+
+  it('uses connection peer for direct traffic and honors forwarded headers only from trusted proxies', async () => {
+    const app = new Hono();
+    app.get('/ip-direct', (c) => c.text(getClientIp(c, [])));
+    app.get('/ip-trusted', (c) => c.text(getClientIp(c, ['10.0.0.0/8', 'loopback'])));
+
+    const spoofedDirectRes = await app.request(
+      '/ip-direct',
+      { headers: { 'X-Forwarded-For': '1.2.3.4', 'X-Real-IP': '5.6.7.8' } },
+      { incoming: { socket: { remoteAddress: '203.0.113.10', remotePort: 12345, remoteFamily: 'IPv4' } } },
+    );
+    expect(await spoofedDirectRes.text()).toBe('203.0.113.10');
+
+    const untrustedProxyRes = await app.request(
+      '/ip-trusted',
+      { headers: { 'X-Forwarded-For': '1.2.3.4' } },
+      { incoming: { socket: { remoteAddress: '203.0.113.10', remotePort: 12345, remoteFamily: 'IPv4' } } },
+    );
+    expect(await untrustedProxyRes.text()).toBe('203.0.113.10');
+
+    const trustedXffRes = await app.request(
+      '/ip-trusted',
+      { headers: { 'X-Forwarded-For': '9.9.9.9, 198.51.100.22, 10.0.0.5' } },
+      { incoming: { socket: { remoteAddress: '::ffff:127.0.0.1', remotePort: 12345, remoteFamily: 'IPv6' } } },
+    );
+    expect(await trustedXffRes.text()).toBe('198.51.100.22');
+
+    const trustedRealIpRes = await app.request(
+      '/ip-trusted',
+      { headers: { 'X-Real-IP': '198.51.100.33', 'X-Forwarded-For': '9.9.9.9' } },
+      { incoming: { socket: { remoteAddress: '10.0.0.2', remotePort: 12345, remoteFamily: 'IPv4' } } },
+    );
+    expect(await trustedRealIpRes.text()).toBe('198.51.100.33');
   });
 });
 

@@ -68,4 +68,40 @@ describe('loadEnv admin path and root page settings', () => {
       loadEnv({ ...baseEnv, ROOT_PAGE_MODE: 'redirect', ROOT_REDIRECT_URL: 'javascript:alert(1)' }),
     ).toThrow(/Invalid ROOT_REDIRECT_URL/);
   });
+
+  it('rejects ROOT_REDIRECT_URL that resolves to PUBLIC_URL to avoid redirect loops', () => {
+    expect(() =>
+      loadEnv({
+        ...baseEnv,
+        PUBLIC_URL: 'https://pay.example.com',
+        ROOT_PAGE_MODE: 'redirect',
+        ROOT_REDIRECT_URL: 'https://pay.example.com/',
+      }),
+    ).toThrow(/must not resolve to PUBLIC_URL/);
+
+    expect(() =>
+      loadEnv({
+        ...baseEnv,
+        PUBLIC_URL: 'https://pay.example.com/',
+        ROOT_PAGE_MODE: 'redirect',
+        ROOT_REDIRECT_URL: '  https://PAY.example.com  ',
+      }),
+    ).toThrow(/must not resolve to PUBLIC_URL/);
+
+    const external = loadEnv({
+      ...baseEnv,
+      PUBLIC_URL: 'https://pay.example.com',
+      ROOT_PAGE_MODE: 'redirect',
+      ROOT_REDIRECT_URL: 'https://shop.example.com/',
+    });
+    expect(external.rootRedirectUrl).toBe('https://shop.example.com/');
+  });
+
+  it('parses TRUSTED_PROXY_IPS list', () => {
+    const env = loadEnv({
+      ...baseEnv,
+      TRUSTED_PROXY_IPS: 'loopback, 172.16.0.0/12 , ::1',
+    });
+    expect(env.trustedProxies).toEqual(['loopback', '172.16.0.0/12', '::1']);
+  });
 });
