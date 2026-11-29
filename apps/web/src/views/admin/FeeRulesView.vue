@@ -218,8 +218,8 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="space-y-6">
-    <div class="flex items-center justify-between gap-3">
+  <div class="space-y-5 sm:space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl font-semibold">手续费规则</h1>
       <button type="button" class="btn-primary" @click="openCreate">
         <span class="i-lucide-plus" />
@@ -228,7 +228,59 @@ onMounted(load);
     </div>
 
     <div class="card-surface overflow-hidden">
-      <div class="overflow-x-auto">
+      <!-- Mobile card list -->
+      <div class="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800">
+        <div v-if="loading" class="px-4 py-8 text-center text-sm text-zinc-400">加载中...</div>
+        <div v-else-if="rules.length === 0" class="px-4 py-8 text-center text-sm text-zinc-400">
+          暂未设置手续费规则，当前默认 0 手续费
+        </div>
+        <div v-for="r in rules" :key="r.id" class="p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-medium text-sm">{{ r.name }}</span>
+                <span class="text-[11px] tabular-nums text-zinc-400">#{{ r.priority }}</span>
+                <span v-if="r.stackable" class="px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                  叠加
+                </span>
+              </div>
+              <div class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">{{ formatRuleCondition(r) }}</div>
+            </div>
+            <UiSwitch :model-value="r.enabled" @update:model-value="(v) => toggleEnabled(r, v)" />
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="tabular-nums font-semibold text-sm text-zinc-900 dark:text-zinc-100">
+                {{ formatRuleFormula(r, currency) }}
+              </span>
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px]"
+                :class="
+                  r.bearer === 'buyer'
+                    ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                    : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                "
+              >
+                {{ r.bearer === 'buyer' ? '买家支付' : '商户承担' }}
+              </span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" class="btn-secondary h-7 px-2.5 text-xs" @click="openEdit(r)">编辑</button>
+              <button
+                type="button"
+                class="btn-ghost h-7 px-2 text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+                @click="removeRule(r.id)"
+              >
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop table -->
+      <div class="hidden md:block overflow-x-auto">
         <table class="w-full text-sm text-left">
           <thead class="text-xs text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
             <tr>
@@ -249,7 +301,7 @@ onMounted(load);
               <td colspan="7" class="px-4 py-8 text-center text-zinc-400">暂未设置手续费规则，当前默认 0 手续费</td>
             </tr>
             <tr v-for="r in rules" :key="r.id" class="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
-              <td class="px-4 py-3 tabular-nums text-zinc-500">
+              <td class="px-4 py-3 tabular-nums text-zinc-500 whitespace-nowrap">
                 {{ r.priority }}
                 <span v-if="r.stackable" class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 dark:bg-zinc-800">
                   叠加
@@ -257,8 +309,8 @@ onMounted(load);
               </td>
               <td class="px-4 py-3 font-medium">{{ r.name }}</td>
               <td class="px-4 py-3 text-zinc-600 dark:text-zinc-300">{{ formatRuleCondition(r) }}</td>
-              <td class="px-4 py-3 tabular-nums font-medium">{{ formatRuleFormula(r, currency) }}</td>
-              <td class="px-4 py-3">
+              <td class="px-4 py-3 tabular-nums font-medium whitespace-nowrap">{{ formatRuleFormula(r, currency) }}</td>
+              <td class="px-4 py-3 whitespace-nowrap">
                 <span
                   class="px-2 py-0.5 rounded-full text-xs"
                   :class="
@@ -273,7 +325,7 @@ onMounted(load);
               <td class="px-4 py-3">
                 <UiSwitch :model-value="r.enabled" @update:model-value="(v) => toggleEnabled(r, v)" />
               </td>
-              <td class="px-4 py-3 text-right space-x-1">
+              <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                 <button type="button" class="btn-ghost text-xs" @click="openEdit(r)">编辑</button>
                 <button
                   type="button"
@@ -289,39 +341,39 @@ onMounted(load);
       </div>
     </div>
 
-    <div class="card-surface p-5 space-y-4">
+    <div class="card-surface p-4 sm:p-5 space-y-4">
       <h2 class="text-sm font-semibold">实时试算</h2>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div>
+        <div class="min-w-0">
           <FieldLabel :label="`订单金额 (${currency.toUpperCase()})`" />
           <input v-model.number="simAmount" type="number" step="0.01" min="0" class="input-base tabular-nums" />
         </div>
-        <div>
+        <div class="min-w-0">
           <FieldLabel label="商户" />
           <UiSelect v-model="simMerchantId" :options="merchantOptions" />
         </div>
-        <div>
+        <div class="min-w-0">
           <FieldLabel label="支付方式" />
           <UiSelect v-model="simPaymentMethod" :options="methodOptions" />
         </div>
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800">
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 min-w-0">
           <div class="text-xs text-zinc-500 dark:text-zinc-400">商品金额</div>
-          <div class="text-lg font-semibold tabular-nums mt-0.5">{{ formatMoney(simResult.originalAmount, currency) }}</div>
+          <div class="text-base sm:text-lg font-semibold tabular-nums break-words mt-0.5">{{ formatMoney(simResult.originalAmount, currency) }}</div>
         </div>
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800">
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 min-w-0">
           <div class="text-xs text-zinc-500 dark:text-zinc-400">买家手续费</div>
-          <div class="text-lg font-semibold tabular-nums mt-0.5">{{ formatMoney(simResult.buyerFeeAmount, currency) }}</div>
+          <div class="text-base sm:text-lg font-semibold tabular-nums break-words mt-0.5">{{ formatMoney(simResult.buyerFeeAmount, currency) }}</div>
         </div>
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800">
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 min-w-0">
           <div class="text-xs text-zinc-500 dark:text-zinc-400">商户承担</div>
-          <div class="text-lg font-semibold tabular-nums mt-0.5">{{ formatMoney(simResult.merchantFeeAmount, currency) }}</div>
+          <div class="text-base sm:text-lg font-semibold tabular-nums break-words mt-0.5">{{ formatMoney(simResult.merchantFeeAmount, currency) }}</div>
         </div>
-        <div class="p-3 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950">
+        <div class="p-3 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 min-w-0">
           <div class="text-xs opacity-70">买家实付</div>
-          <div class="text-lg font-bold tabular-nums mt-0.5">{{ formatMoney(simResult.totalPayableAmount, currency) }}</div>
+          <div class="text-base sm:text-lg font-bold tabular-nums break-words mt-0.5">{{ formatMoney(simResult.totalPayableAmount, currency) }}</div>
         </div>
       </div>
 
@@ -329,7 +381,7 @@ onMounted(load);
         <span
           v-for="m in simResult.matchedRules"
           :key="m.ruleId"
-          class="px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800"
+          class="px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 break-words"
         >
           命中「{{ m.ruleName }}」：{{ m.formulaText }} = {{ formatMoney(m.feeAmount, currency) }}
         </span>
@@ -338,23 +390,23 @@ onMounted(load);
 
     <UiDialog v-model:open="dialogOpen" :title="editingId ? '编辑手续费规则' : '新增手续费规则'" max-width-class="max-w-xl">
       <form class="space-y-4" @submit.prevent="save">
-        <div class="grid grid-cols-3 gap-3">
-          <div class="col-span-2">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2 min-w-0">
             <FieldLabel label="规则名称" required />
             <input v-model="form.name" type="text" required placeholder="例如：小额固定费" class="input-base" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="优先级" tip="数字越小越先匹配。" />
             <input v-model.number="form.priority" type="number" min="0" class="input-base tabular-nums" />
           </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="触发条件" />
             <UiSelect v-model="form.conditionOperator" :options="opOptions" />
           </div>
-          <div v-if="form.conditionOperator !== 'all'">
+          <div v-if="form.conditionOperator !== 'all'" class="min-w-0">
             <FieldLabel
               :label="form.conditionOperator === 'between' ? '下限金额' : '阈值金额'"
               :tip="`按当前结算币种 (${currency.toUpperCase()}) 的商品金额比较。`"
@@ -362,73 +414,71 @@ onMounted(load);
             />
             <input v-model="form.conditionAmount" type="number" step="0.01" min="0" required class="input-base tabular-nums" />
           </div>
-          <div v-if="form.conditionOperator === 'between'">
+          <div v-if="form.conditionOperator === 'between'" class="min-w-0">
             <FieldLabel label="上限金额" required />
             <input v-model="form.conditionAmountMax" type="number" step="0.01" min="0" required class="input-base tabular-nums" />
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="比例费率 (%)" tip="可与固定金额同时填写，也可只填其中一项。例如填 2.9 表示 2.9%。" />
             <input v-model="form.percentRate" type="number" step="0.01" min="0" max="100" placeholder="可选" class="input-base tabular-nums" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel :label="`固定金额 (${currency.toUpperCase()})`" tip="每笔固定加收的金额，可单独填写或与比例叠加。" />
             <input v-model="form.fixedAmount" type="number" step="0.01" min="0" placeholder="可选" class="input-base tabular-nums" />
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="最低收费" tip="算出的手续费低于此值时按此值收取，留空不限制。" />
             <input v-model="form.minFee" type="number" step="0.01" min="0" placeholder="不限" class="input-base tabular-nums" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="最高封顶" tip="算出的手续费超过此值时按此值封顶，留空不限制。" />
             <input v-model="form.maxFee" type="number" step="0.01" min="0" placeholder="不限" class="input-base tabular-nums" />
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel
               label="手续费承担方"
               tip="买家支付会在 Stripe 中作为独立附加费用项收取，回调给下游商户仍保持原商品金额。"
             />
             <UiSelect v-model="form.bearer" :options="bearerOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="Stripe 费用项名称" tip="买家在 Stripe 账单与收据中看到的手续费条目名称。" />
             <input v-model="form.lineItemLabel" type="text" class="input-base" />
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="限定商户" />
             <UiSelect v-model="form.scopeMerchantId" :options="merchantOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="限定支付方式" />
             <UiSelect v-model="form.scopePaymentMethod" :options="methodOptions" />
           </div>
         </div>
 
-        <div class="flex items-center justify-between pt-1">
-          <div class="flex items-center gap-6">
-            <label class="flex items-center gap-2 text-sm cursor-pointer">
-              <UiSwitch v-model="form.enabled" />
-              <span>启用规则</span>
-            </label>
-            <div class="flex items-center gap-2">
-              <UiSwitch v-model="form.stackable" />
-              <FieldLabel
-                label="允许继续叠加"
-                tip="开启后，命中本规则仍会继续往下匹配后续规则并累加手续费；关闭则命中即停止。"
-                class="mb-0!"
-              />
-            </div>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-3 pt-1">
+          <label class="flex items-center gap-2 text-sm cursor-pointer">
+            <UiSwitch v-model="form.enabled" />
+            <span>启用规则</span>
+          </label>
+          <div class="flex items-center gap-2">
+            <UiSwitch v-model="form.stackable" />
+            <FieldLabel
+              label="允许继续叠加"
+              tip="开启后，命中本规则仍会继续往下匹配后续规则并累加手续费；关闭则命中即停止。"
+              class="mb-0!"
+            />
           </div>
         </div>
 

@@ -275,22 +275,22 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-5 sm:space-y-6">
     <h1 class="text-xl font-semibold">安全与设置</h1>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <div class="card-surface p-5 space-y-4">
-        <div class="flex items-center justify-between">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+      <div class="card-surface p-4 sm:p-5 space-y-4 min-w-0">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="text-sm font-semibold">Passkey 与 OTP</h2>
-          <button type="button" class="btn-secondary h-8 text-xs" @click="showTotpQr">
+          <button type="button" class="btn-secondary h-8 text-xs shrink-0" @click="showTotpQr">
             <span class="i-lucide-qr-code" />
             <span>OTP 二维码</span>
           </button>
         </div>
 
-        <div class="flex gap-2">
-          <input v-model="newDeviceName" type="text" placeholder="设备名称（如 MacBook Touch ID）" class="input-base" />
-          <button type="button" class="btn-primary shrink-0" :disabled="registering" @click="registerPasskey">
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input v-model="newDeviceName" type="text" placeholder="设备名称（如 MacBook Touch ID）" class="input-base sm:flex-1 min-w-0" />
+          <button type="button" class="btn-primary shrink-0 w-full sm:w-auto" :disabled="registering" @click="registerPasskey">
             <span :class="registering ? 'i-lucide-loader-2 animate-spin' : 'i-lucide-fingerprint'" />
             <span>绑定 Passkey</span>
           </button>
@@ -301,15 +301,15 @@ onMounted(load);
             暂未绑定 Passkey
           </div>
           <div v-for="pk in passkeys" :key="pk.id" class="py-2.5 flex items-center justify-between gap-2 text-sm">
-            <div>
-              <div class="font-medium">{{ pk.deviceName }}</div>
+            <div class="min-w-0">
+              <div class="font-medium truncate">{{ pk.deviceName }}</div>
               <div class="text-xs text-zinc-400">
                 {{ pk.lastUsedAt ? `最近使用 ${new Date(pk.lastUsedAt).toLocaleString('zh-CN')}` : '尚未使用' }}
               </div>
             </div>
             <button
               type="button"
-              class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+              class="btn-ghost text-xs shrink-0 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
               @click="deletePasskey(pk.id)"
             >
               移除
@@ -318,15 +318,15 @@ onMounted(load);
         </div>
       </div>
 
-      <div class="card-surface p-5 space-y-4">
+      <div class="card-surface p-4 sm:p-5 space-y-4 min-w-0">
         <h2 class="text-sm font-semibold">站点设置</h2>
         <div class="space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
+            <div class="min-w-0">
               <FieldLabel label="网关名称" tip="显示在后台侧边栏、收银台顶部及验证器账户名称中。" />
               <input v-model="siteForm.siteName" type="text" maxlength="60" class="input-base" />
             </div>
-            <div>
+            <div class="min-w-0">
               <FieldLabel label="网站标题" tip="自定义浏览器标签页标题，留空时默认使用网关名称。" />
               <input
                 v-model="siteForm.siteTitle"
@@ -359,7 +359,7 @@ onMounted(load);
             />
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2.5">
+              <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2.5 min-w-0">
                 <div class="flex items-center justify-between text-xs">
                   <span class="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-200">
                     <span class="i-lucide-sun text-3.5 text-amber-500" />
@@ -375,13 +375,13 @@ onMounted(load);
                   </button>
                 </div>
 
-                <div class="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 flex items-center gap-2 text-zinc-900">
+                <div class="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-2 flex items-center gap-2 text-zinc-900 min-w-0">
                   <BrandMark size="sm" :icon-url="previewLightIcon" surface="light" />
-                  <span class="text-xs font-medium truncate flex-1">{{ previewTitle }}</span>
+                  <span class="text-xs font-medium truncate flex-1 min-w-0">{{ previewTitle }}</span>
                 </div>
 
                 <div v-if="isDataIconUrl(siteForm.siteIconLight)" class="flex items-center justify-between gap-2">
-                  <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                  <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate min-w-0">
                     已上传（{{ describeDataIcon(siteForm.siteIconLight) }}）
                   </span>
                   <button
@@ -398,7 +398,7 @@ onMounted(load);
                     v-model="siteForm.siteIconLight"
                     type="text"
                     placeholder="https://... 或 /icon-light.svg"
-                    class="input-base h-8 text-xs font-mono"
+                    class="input-base flex-1 min-w-0 h-8 text-xs font-mono"
                   />
                   <button
                     type="button"
@@ -411,7 +411,7 @@ onMounted(load);
                 </div>
               </div>
 
-              <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2.5">
+              <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2.5 min-w-0">
                 <div class="flex items-center justify-between text-xs">
                   <span class="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-200">
                     <span class="i-lucide-moon text-3.5 text-indigo-400" />
@@ -427,13 +427,13 @@ onMounted(load);
                   </button>
                 </div>
 
-                <div class="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 flex items-center gap-2 text-zinc-100">
+                <div class="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 flex items-center gap-2 text-zinc-100 min-w-0">
                   <BrandMark size="sm" :icon-url="previewDarkIcon" surface="dark" />
-                  <span class="text-xs font-medium truncate flex-1">{{ previewTitle }}</span>
+                  <span class="text-xs font-medium truncate flex-1 min-w-0">{{ previewTitle }}</span>
                 </div>
 
                 <div v-if="isDataIconUrl(siteForm.siteIconDark)" class="flex items-center justify-between gap-2">
-                  <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                  <span class="text-xs text-zinc-500 dark:text-zinc-400 truncate min-w-0">
                     已上传（{{ describeDataIcon(siteForm.siteIconDark) }}）
                   </span>
                   <button
@@ -450,7 +450,7 @@ onMounted(load);
                     v-model="siteForm.siteIconDark"
                     type="text"
                     placeholder="https://... 或 /icon-dark.svg"
-                    class="input-base h-8 text-xs font-mono"
+                    class="input-base flex-1 min-w-0 h-8 text-xs font-mono"
                   />
                   <button
                     type="button"
@@ -472,66 +472,66 @@ onMounted(load);
             />
             <input v-model="siteForm.publicUrl" type="url" class="input-base font-mono text-xs" />
           </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="min-w-0">
               <FieldLabel label="订单超时 (分钟)" />
               <input v-model.number="siteForm.orderExpireMinutes" type="number" min="5" max="1440" class="input-base" />
             </div>
-            <div>
+            <div class="min-w-0">
               <FieldLabel label="默认手续费项名" />
               <input v-model="siteForm.feeLineItemDefaultLabel" type="text" class="input-base" />
             </div>
           </div>
           <div class="flex justify-end pt-1">
-            <button type="button" class="btn-primary" :disabled="savingSite" @click="saveSite">保存</button>
+            <button type="button" class="btn-primary w-full sm:w-auto" :disabled="savingSite" @click="saveSite">保存</button>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card-surface p-5 space-y-4">
+    <div class="card-surface p-4 sm:p-5 space-y-4">
       <h2 class="text-sm font-semibold">模拟下单测试</h2>
-      <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-        <div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+        <div class="min-w-0">
           <FieldLabel label="测试商户" />
           <UiSelect
             v-model="simForm.merchantId"
             :options="merchants.map((m) => ({ value: m.id, label: `${m.name} (${m.pid})` }))"
           />
         </div>
-        <div>
+        <div class="min-w-0">
           <FieldLabel label="商品名称" />
           <input v-model="simForm.name" type="text" class="input-base" />
         </div>
-        <div>
+        <div class="min-w-0">
           <FieldLabel label="金额" />
           <input v-model.number="simForm.money" type="number" step="0.01" min="0.01" class="input-base tabular-nums" />
         </div>
-        <button type="button" class="btn-primary" :disabled="creatingSim" @click="createSimOrder">
+        <button type="button" class="btn-primary w-full" :disabled="creatingSim" @click="createSimOrder">
           <span class="i-lucide-external-link" />
           <span>打开收银台</span>
         </button>
       </div>
     </div>
 
-    <div class="card-surface p-5 space-y-3">
+    <div class="card-surface p-4 sm:p-5 space-y-3">
       <h2 class="text-sm font-semibold">登录会话</h2>
       <div class="divide-y divide-zinc-100 dark:divide-zinc-800 text-sm">
         <div v-for="s in sessions" :key="s.id" class="py-2.5 flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span class="font-medium uppercase text-xs">{{ s.authMethod }}</span>
               <span v-if="s.current" class="px-1.5 py-0.5 text-[10px] rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                 当前
               </span>
-              <span class="text-xs font-mono text-zinc-400">{{ s.ipAddress || '-' }}</span>
+              <span class="text-xs font-mono text-zinc-400 break-all">{{ s.ipAddress || '-' }}</span>
             </div>
-            <div class="text-xs text-zinc-400 truncate max-w-xl">{{ s.userAgent }}</div>
+            <div class="text-xs text-zinc-400 truncate mt-0.5">{{ s.userAgent }}</div>
           </div>
           <button
             v-if="!s.current"
             type="button"
-            class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+            class="btn-ghost text-xs shrink-0 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
             @click="revokeSession(s.id)"
           >
             下线
@@ -542,7 +542,7 @@ onMounted(load);
 
     <UiDialog v-model:open="qrDialogOpen" title="TOTP 验证器二维码" max-width-class="max-w-xs">
       <div class="flex flex-col items-center gap-3 text-center">
-        <img v-if="qrDataUrl" :src="qrDataUrl" alt="TOTP QR" class="w-52 h-52 rounded-xl border border-zinc-200 dark:border-zinc-800" />
+        <img v-if="qrDataUrl" :src="qrDataUrl" alt="TOTP QR" class="w-52 max-w-full aspect-square rounded-xl border border-zinc-200 dark:border-zinc-800" />
         <input readonly :value="qrUri" class="input-base text-[11px] font-mono" />
       </div>
     </UiDialog>
