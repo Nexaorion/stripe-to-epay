@@ -1,4 +1,4 @@
-FROM node:24-slim AS base
+FROM --platform=$BUILDPLATFORM node:24-slim AS base
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable && corepack prepare pnpm@11.5.2 --activate
