@@ -1,10 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
-import type { PublicSiteBranding } from '@stripe-to-epay/shared';
+import {
+  isAdminPagePath,
+  isSelfRootRedirect,
+  type PublicSiteBranding,
+  type SiteSettingsInput,
+} from '@stripe-to-epay/shared';
 import { Hono } from 'hono';
 import { securityHeadersMiddleware } from './middleware/csp.js';
-import { adminAuthRoutes } from './routes/admin/auth.routes.js';
+import { createAdminAuthRoutes } from './routes/admin/auth.routes.js';
 import { adminDashboardRoutes } from './routes/admin/dashboard.routes.js';
 import { adminFeeRuleRoutes } from './routes/admin/fee-rules.routes.js';
 import { adminMiscRoutes } from './routes/admin/logs-settings.routes.js';
@@ -14,9 +19,11 @@ import { adminStripeRoutes } from './routes/admin/stripe.routes.js';
 import { cashierRoutes } from './routes/cashier.routes.js';
 import { epayV1Routes } from './routes/epay-v1.routes.js';
 import { epayV2Routes } from './routes/epay-v2.routes.js';
-import { siteRoutes } from './routes/site.routes.js';
+import { createSiteRoutes } from './routes/site.routes.js';
 import { webhookRoutes } from './routes/webhook.routes.js';
 import { buildPublicSiteBranding, getSiteSettings } from './services/settings.service.js';
+
+const CASHIER_PAGE_REGEX = /^\/pay\/[^/]+(?:\/return)?\/?$/;
 
 function escapeHtml(value: string): string {
   return value
@@ -27,7 +34,11 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function injectSiteBrandingHtml(html: string, branding: PublicSiteBranding): string {
+export function injectSiteBrandingHtml(
+  html: string,
+  branding: PublicSiteBranding,
+  options?: { adminBase?: string },
+): string {
   const effectiveTitle = branding.siteTitle || branding.siteName || 'Stripe Epay Gateway';
   let result = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(effectiveTitle)}</title>`);
 
@@ -47,11 +58,23 @@ export function injectSiteBrandingHtml(html: string, branding: PublicSiteBrandin
     );
   }
 
+  const metaTags = [
+    `<meta name="se-root-mode" content="${escapeHtml(branding.rootPageMode || 'landing')}" />`,
+  ];
+  if (options?.adminBase) {
+    metaTags.push(`<meta name="se-admin-base" content="${escapeHtml(options.adminBase)}" />`);
+  }
+  result = result.replace(/<\/head>/i, () => `    ${metaTags.join('\n    ')}\n  </head>`);
+
   return result;
 }
 
-export function createApp(options?: { staticDir?: string }) {
+export function createApp(options?: {
+  staticDir?: string;
+  loadSiteSettings?: () => Promise<SiteSettingsInput>;
+}) {
   const app = new Hono();
+  const loadSiteSettings = options?.loadSiteSettings ?? getSiteSettings;
 
   app.use('*', securityHeadersMiddleware);
 
@@ -60,13 +83,13 @@ export function createApp(options?: { staticDir?: string }) {
   // Built-in sink for admin test orders so simulate-order notifications succeed cleanly.
   app.all('/api/test-notify-sink', (c) => c.text('success'));
 
-  app.route('/', siteRoutes);
+  app.route('/', createSiteRoutes(loadSiteSettings));
   app.route('/', epayV1Routes);
   app.route('/', epayV2Routes);
   app.route('/', cashierRoutes);
   app.route('/', webhookRoutes);
 
-  app.route('/api/admin/auth', adminAuthRoutes);
+  app.route('/api/admin/auth', createAdminAuthRoutes(loadSiteSettings));
   app.route('/api/admin/dashboard', adminDashboardRoutes);
   app.route('/api/admin/merchants', adminMerchantRoutes);
   app.route('/api/admin/orders', adminOrderRoutes);
@@ -85,16 +108,59 @@ export function createApp(options?: { staticDir?: string }) {
       if (c.req.path.startsWith('/api/')) {
         return c.json({ error: 'Not Found' }, 404);
       }
-      if (fs.existsSync(indexHtmlPath)) {
-        const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8');
-        try {
-          const site = await getSiteSettings();
-          return c.html(injectSiteBrandingHtml(rawHtml, buildPublicSiteBranding(site)));
-        } catch {
+      if (!fs.existsSync(indexHtmlPath)) {
+        return c.text('Frontend build not found', 404);
+      }
+
+      const rawHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+      const reqPath = c.req.path;
+      let site: SiteSettingsInput;
+      try {
+        site = await loadSiteSettings();
+      } catch {
+        if (CASHIER_PAGE_REGEX.test(reqPath)) {
+          c.header('X-Robots-Tag', 'noindex, nofollow');
           return c.html(rawHtml);
         }
+        c.header('Cache-Control', 'no-store');
+        return c.text('Service Unavailable', 503);
       }
-      return c.text('Frontend build not found', 404);
+
+      const branding = buildPublicSiteBranding(site);
+
+      if (reqPath === '/') {
+        const redirectTarget = site.rootRedirectUrl.trim();
+        if (
+          site.rootPageMode === 'redirect' &&
+          redirectTarget &&
+          !isSelfRootRedirect(redirectTarget, site.publicUrl)
+        ) {
+          c.header('Cache-Control', 'no-store');
+          return c.redirect(redirectTarget, 302);
+        }
+        if (site.rootPageMode === 'not_found') {
+          c.header('Cache-Control', 'no-store');
+          c.header('X-Robots-Tag', 'noindex, nofollow');
+          return c.html(injectSiteBrandingHtml(rawHtml, branding), 404);
+        }
+        c.header('Cache-Control', 'no-cache');
+        return c.html(injectSiteBrandingHtml(rawHtml, branding), 200);
+      }
+
+      if (CASHIER_PAGE_REGEX.test(reqPath)) {
+        c.header('X-Robots-Tag', 'noindex, nofollow');
+        return c.html(injectSiteBrandingHtml(rawHtml, branding), 200);
+      }
+
+      if (isAdminPagePath(reqPath, site.adminPath)) {
+        c.header('Cache-Control', 'no-store');
+        c.header('X-Robots-Tag', 'noindex, nofollow');
+        return c.html(injectSiteBrandingHtml(rawHtml, branding, { adminBase: site.adminPath }), 200);
+      }
+
+      c.header('Cache-Control', 'no-store');
+      c.header('X-Robots-Tag', 'noindex, nofollow');
+      return c.html(injectSiteBrandingHtml(rawHtml, branding), 404);
     });
   }
 

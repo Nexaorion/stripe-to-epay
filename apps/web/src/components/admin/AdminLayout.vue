@@ -15,13 +15,13 @@ const siteName = computed(() => branding.value.siteName || 'Stripe Epay');
 const mobileSidebarOpen = ref(false);
 
 const navItems = [
-  { to: '/admin', name: 'admin-dashboard', label: '概览', icon: 'i-lucide-layout-dashboard' },
-  { to: '/admin/orders', name: 'admin-orders', label: '订单', icon: 'i-lucide-receipt' },
-  { to: '/admin/merchants', name: 'admin-merchants', label: '商户', icon: 'i-lucide-store' },
-  { to: '/admin/fee-rules', name: 'admin-fee-rules', label: '手续费规则', icon: 'i-lucide-percent' },
-  { to: '/admin/stripe', name: 'admin-stripe', label: 'Stripe 设置', icon: 'i-lucide-credit-card' },
-  { to: '/admin/logs', name: 'admin-logs', label: '通知日志', icon: 'i-lucide-scroll-text' },
-  { to: '/admin/settings', name: 'admin-settings', label: '安全与设置', icon: 'i-lucide-shield-check' },
+  { name: 'admin-dashboard', label: '概览', icon: 'i-lucide-layout-dashboard' },
+  { name: 'admin-orders', label: '订单', icon: 'i-lucide-receipt' },
+  { name: 'admin-merchants', label: '商户', icon: 'i-lucide-store' },
+  { name: 'admin-fee-rules', label: '手续费规则', icon: 'i-lucide-percent' },
+  { name: 'admin-stripe', label: 'Stripe 设置', icon: 'i-lucide-credit-card' },
+  { name: 'admin-logs', label: '通知日志', icon: 'i-lucide-scroll-text' },
+  { name: 'admin-settings', label: '安全与设置', icon: 'i-lucide-shield-check' },
 ];
 
 const currentSectionLabel = computed(
@@ -75,7 +75,7 @@ async function logout() {
   closeMobileSidebar();
   await api.post('/api/admin/auth/logout').catch(() => {});
   setAuthState(false);
-  await router.replace('/admin/login');
+  await router.replace({ name: 'admin-login' });
 }
 </script>
 
@@ -93,8 +93,8 @@ async function logout() {
       <nav class="flex-1 overflow-y-auto flex flex-col gap-0.5">
         <RouterLink
           v-for="item in navItems"
-          :key="item.to"
-          :to="item.to"
+          :key="item.name"
+          :to="{ name: item.name }"
           class="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium no-underline transition"
           :class="
             route.name === item.name
@@ -160,8 +160,8 @@ async function logout() {
           <nav class="flex-1 overflow-y-auto flex flex-col gap-1">
             <RouterLink
               v-for="item in navItems"
-              :key="item.to"
-              :to="item.to"
+              :key="item.name"
+              :to="{ name: item.name }"
               class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline transition"
               :class="
                 route.name === item.name

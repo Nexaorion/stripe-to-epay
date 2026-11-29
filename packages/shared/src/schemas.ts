@@ -136,21 +136,157 @@ export const siteIconSchema = z
     { message: '图标需为有效的 http(s) 链接、站内路径或不超过 512KB 的图片文件' },
   );
 
-export const siteSettingsSchema = z.object({
-  siteName: z.string().trim().min(1).max(60),
-  siteTitle: z.string().trim().max(80).default(''),
-  siteIconLight: siteIconSchema.default(''),
-  siteIconDark: siteIconSchema.default(''),
-  publicUrl: z.string().trim().url('请输入有效的公网地址'),
-  orderExpireMinutes: z.number().int().min(5).max(1440),
-  feeLineItemDefaultLabel: z.string().trim().min(1).max(60),
-});
+export const ADMIN_SUBROUTES = [
+  'login',
+  'orders',
+  'merchants',
+  'fee-rules',
+  'stripe',
+  'logs',
+  'settings',
+] as const;
+
+export const RESERVED_ADMIN_PREFIXES = new Set(['api', 'pay', 'assets', 'healthz']);
+
+const ADMIN_SUBROUTE_SET = new Set<string>(ADMIN_SUBROUTES);
+const ADMIN_PATH_SEGMENT_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{1,47}$/;
+
+export function normalizeAdminPath(raw: string): string {
+  const collapsed = raw.trim().replace(/\/+/g, '/').replace(/^\/+|\/+$/g, '');
+  return collapsed ? `/${collapsed}` : '/';
+}
+
+export function isValidAdminPath(raw: string): boolean {
+  const normalized = normalizeAdminPath(raw);
+  if (normalized === '/' || normalized.length > 80) return false;
+  const segments = normalized.slice(1).split('/');
+  if (segments.length < 1 || segments.length > 3) return false;
+  if (!segments.every((seg) => ADMIN_PATH_SEGMENT_REGEX.test(seg))) return false;
+  const first = segments[0]!.toLowerCase();
+  if (RESERVED_ADMIN_PREFIXES.has(first)) return false;
+  const last = segments[segments.length - 1]!.toLowerCase();
+  if (ADMIN_SUBROUTE_SET.has(last)) return false;
+  return true;
+}
+
+export function isAdminPagePath(requestPath: string, configuredAdminPath: string): boolean {
+  const configured = normalizeAdminPath(configuredAdminPath);
+  if (!isValidAdminPath(configured)) return false;
+  const req = requestPath.trim().replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
+  if (req === configured) return true;
+  if (!req.startsWith(`${configured}/`)) return false;
+  const rest = req.slice(configured.length + 1);
+  return ADMIN_SUBROUTE_SET.has(rest);
+}
+
+export function extractCandidateAdminBase(requestPath: string): string | null {
+  const req = requestPath.trim().replace(/\/+/g, '/').replace(/\/+$/, '') || '/';
+  if (req === '/') return null;
+  const segments = req.slice(1).split('/');
+  const last = segments[segments.length - 1] ?? '';
+  const candidate =
+    segments.length >= 2 && ADMIN_SUBROUTE_SET.has(last)
+      ? `/${segments.slice(0, -1).join('/')}`
+      : req;
+  return isValidAdminPath(candidate) ? candidate : null;
+}
+
+export const adminPathSchema = z
+  .string()
+  .trim()
+  .transform((val) => (val === '' ? '/admin' : normalizeAdminPath(val)))
+  .refine((val) => isValidAdminPath(val), {
+    message:
+      '安全入口需为 1~3 段路径（字母、数字、-、_，如 /console-8f3a），且不能以 api/pay/assets/healthz 开头或与内置子路由重名',
+  });
+
+export const rootPageModeSchema = z.enum(['landing', 'redirect', 'not_found']);
+
+export const rootRedirectUrlSchema = z
+  .string()
+  .trim()
+  .refine(
+    (val) => {
+      if (val === '') return true;
+      if (val.length > 2048) return false;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: '根目录跳转地址需为有效的 http(s):// 链接' },
+  );
+
+function normalizeComparableUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin.toLowerCase()}${cleanPath}${parsed.search}${parsed.hash}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+export function isSelfRootRedirect(redirectUrl: string, publicUrl: string): boolean {
+  const target = normalizeComparableUrl(redirectUrl);
+  const pub = normalizeComparableUrl(publicUrl);
+  if (!target || !pub) return false;
+  if (target === pub) return true;
+  try {
+    const parsedTarget = new URL(redirectUrl.trim());
+    const parsedPub = new URL(publicUrl.trim());
+    const targetPath = parsedTarget.pathname.replace(/\/+$/, '');
+    const pubPath = parsedPub.pathname.replace(/\/+$/, '');
+    return parsedTarget.origin.toLowerCase() === parsedPub.origin.toLowerCase() && targetPath === pubPath;
+  } catch {
+    return false;
+  }
+}
+
+export const siteSettingsSchema = z
+  .object({
+    siteName: z.string().trim().min(1).max(60),
+    siteTitle: z.string().trim().max(80).default(''),
+    siteIconLight: siteIconSchema.default(''),
+    siteIconDark: siteIconSchema.default(''),
+    publicUrl: z.string().trim().url('请输入有效的公网地址'),
+    orderExpireMinutes: z.number().int().min(5).max(1440),
+    feeLineItemDefaultLabel: z.string().trim().min(1).max(60),
+    adminPath: adminPathSchema.default('/admin'),
+    rootPageMode: rootPageModeSchema.default('landing'),
+    rootRedirectUrl: rootRedirectUrlSchema.default(''),
+  })
+  .superRefine((data, ctx) => {
+    if (data.rootPageMode === 'redirect') {
+      if (!data.rootRedirectUrl.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rootRedirectUrl'],
+          message: '选择重定向模式时请填写有效的跳转目标地址',
+        });
+      } else if (isSelfRootRedirect(data.rootRedirectUrl, data.publicUrl)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rootRedirectUrl'],
+          message: '根目录跳转地址不能指向网关自身的公开访问地址，否则会导致重定向循环',
+        });
+      }
+    }
+  });
+
+export type RootPageMode = z.infer<typeof rootPageModeSchema>;
 
 export interface PublicSiteBranding {
   siteName: string;
   siteTitle: string;
   iconLightUrl: string;
   iconDarkUrl: string;
+  rootPageMode: RootPageMode;
+  rootRedirectUrl: string;
 }
 
 export const refundRequestSchema = z.object({

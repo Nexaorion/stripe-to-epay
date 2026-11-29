@@ -7,7 +7,7 @@ import { api } from '../../api/client';
 import BrandMark from '../../components/ui/BrandMark.vue';
 import { useSiteBranding } from '../../composables/useSiteBranding';
 import { useTheme } from '../../composables/useTheme';
-import { setAuthState } from '../../router';
+import { adminBasePath, setAuthState } from '../../router';
 
 const route = useRoute();
 const router = useRouter();
@@ -51,8 +51,19 @@ function triggerShake() {
 
 function redirectAfterLogin() {
   setAuthState(true);
-  const target = typeof route.query.redirect === 'string' ? route.query.redirect : '/admin';
-  void router.replace(target);
+  const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : '';
+  const base = adminBasePath.value;
+  const isSafeAdminRedirect =
+    Boolean(base) &&
+    (rawRedirect === base ||
+      rawRedirect.startsWith(`${base}/`) ||
+      rawRedirect.startsWith(`${base}?`));
+
+  if (isSafeAdminRedirect) {
+    void router.replace(rawRedirect);
+  } else {
+    void router.replace({ name: 'admin-dashboard' });
+  }
 }
 
 async function submitTotp(value?: string[]) {

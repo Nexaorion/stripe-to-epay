@@ -7,6 +7,7 @@ import { ensureDatabaseReady } from './db/index.js';
 import { seedInitialData } from './db/seed.js';
 import { getEnv } from './env.js';
 import { startNotifyRetryWorker } from './services/notify.service.js';
+import { getSiteSettings } from './services/settings.service.js';
 
 function loadDotEnvIfPresent() {
   const candidates = [
@@ -40,6 +41,7 @@ async function main() {
 
   await ensureDatabaseReady();
   await seedInitialData();
+  const site = await getSiteSettings();
 
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const staticCandidates = [
@@ -58,6 +60,10 @@ async function main() {
   });
 
   console.info(`Stripe-to-Epay listening on http://0.0.0.0:${env.port}`);
+  console.info(`Admin console entry: ${site.publicUrl}${site.adminPath}`);
+  console.info(
+    `Root page mode: ${site.rootPageMode}${site.rootPageMode === 'redirect' && site.rootRedirectUrl ? ` -> ${site.rootRedirectUrl}` : ''}`,
+  );
 
   const shutdown = () => {
     clearInterval(worker);

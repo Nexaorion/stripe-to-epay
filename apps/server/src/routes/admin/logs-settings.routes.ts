@@ -88,8 +88,12 @@ adminMiscRoutes.put('/settings/site', async (c) => {
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message || '站点配置无效' }, 400);
   }
+  const previous = await getSiteSettings();
   const saved = await saveSiteSettings(parsed.data);
-  await recordAdminAudit(c, 'settings.update_site', 'settings', 'site_settings');
+  await recordAdminAudit(c, 'settings.update_site', 'settings', 'site_settings', {
+    adminPathChanged: previous.adminPath !== saved.adminPath,
+    rootPageMode: saved.rootPageMode,
+  });
   return c.json(saved);
 });
 
@@ -117,7 +121,7 @@ adminMiscRoutes.post('/simulate-order', async (c) => {
     money: parsed.data.money,
     epayType: parsed.data.type,
     notifyUrl: `${site.publicUrl}/api/test-notify-sink`,
-    returnUrl: `${site.publicUrl}/admin/orders`,
+    returnUrl: `${site.publicUrl}${site.adminPath}/orders`,
     clientIp: getClientIp(c),
   });
 

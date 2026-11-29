@@ -1,4 +1,4 @@
-import type { PublicSiteBranding } from '@stripe-to-epay/shared';
+import type { PublicSiteBranding, RootPageMode } from '@stripe-to-epay/shared';
 import { computed, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { useTheme } from './useTheme';
@@ -7,13 +7,26 @@ const STORAGE_KEY = 'se_site_branding';
 const DEFAULT_TITLE = 'Stripe Epay Gateway';
 const DEFAULT_FAVICON = '/favicon.svg';
 
+function parseRootPageMode(raw: unknown): RootPageMode | null {
+  return raw === 'landing' || raw === 'redirect' || raw === 'not_found' ? raw : null;
+}
+
+function readMetaRootMode(): RootPageMode | null {
+  if (typeof document === 'undefined') return null;
+  const content = document.querySelector('meta[name="se-root-mode"]')?.getAttribute('content');
+  return parseRootPageMode(content);
+}
+
 const branding = ref<PublicSiteBranding>({
   siteName: DEFAULT_TITLE,
   siteTitle: DEFAULT_TITLE,
   iconLightUrl: '',
   iconDarkUrl: '',
+  rootPageMode: readMetaRootMode() ?? 'landing',
+  rootRedirectUrl: '',
 });
 
+const brandingLoaded = ref(false);
 let initialized = false;
 let inflight: Promise<void> | null = null;
 
@@ -24,11 +37,14 @@ function readCachedBranding(): PublicSiteBranding | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PublicSiteBranding>;
     if (!parsed || typeof parsed !== 'object') return null;
+    const metaMode = readMetaRootMode();
     return {
       siteName: typeof parsed.siteName === 'string' && parsed.siteName ? parsed.siteName : DEFAULT_TITLE,
       siteTitle: typeof parsed.siteTitle === 'string' && parsed.siteTitle ? parsed.siteTitle : DEFAULT_TITLE,
       iconLightUrl: typeof parsed.iconLightUrl === 'string' ? parsed.iconLightUrl : '',
       iconDarkUrl: typeof parsed.iconDarkUrl === 'string' ? parsed.iconDarkUrl : '',
+      rootPageMode: metaMode ?? parseRootPageMode(parsed.rootPageMode) ?? 'landing',
+      rootRedirectUrl: typeof parsed.rootRedirectUrl === 'string' ? parsed.rootRedirectUrl : '',
     };
   } catch {
     return null;
@@ -86,11 +102,14 @@ export async function refreshSiteBranding(): Promise<PublicSiteBranding> {
           siteTitle: res.siteTitle || res.siteName || DEFAULT_TITLE,
           iconLightUrl: res.iconLightUrl || '',
           iconDarkUrl: res.iconDarkUrl || '',
+          rootPageMode: parseRootPageMode(res.rootPageMode) ?? 'landing',
+          rootRedirectUrl: typeof res.rootRedirectUrl === 'string' ? res.rootRedirectUrl : '',
         };
         writeCachedBranding(branding.value);
       } catch {
         // Keep current or cached values when offline.
       } finally {
+        brandingLoaded.value = true;
         inflight = null;
       }
     })();
@@ -150,6 +169,7 @@ export function useSiteBranding() {
 
   return {
     branding,
+    brandingLoaded,
     effectiveTitle,
     activeIconUrl,
     refreshSiteBranding,
