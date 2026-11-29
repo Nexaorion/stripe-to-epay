@@ -260,18 +260,18 @@ onMounted(loadAll);
 
 <template>
   <div class="space-y-5">
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <h1 class="text-xl font-semibold">Stripe 设置</h1>
-      <div class="flex items-center gap-2">
-        <button type="button" class="btn-secondary" @click="guideDialogOpen = true">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="btn-secondary h-8.5 sm:h-9 px-2.5 sm:px-3.5 text-xs sm:text-sm" @click="guideDialogOpen = true">
           <span class="i-lucide-help-circle" />
           <span>配置说明</span>
         </button>
-        <button type="button" class="btn-secondary" :disabled="testing" @click="testConn">
+        <button type="button" class="btn-secondary h-8.5 sm:h-9 px-2.5 sm:px-3.5 text-xs sm:text-sm" :disabled="testing" @click="testConn">
           <span :class="testing ? 'i-lucide-loader-2 animate-spin' : 'i-lucide-plug'" />
           <span>测试连接</span>
         </button>
-        <button type="button" class="btn-primary" :disabled="saving" @click="saveSettings">
+        <button type="button" class="btn-primary h-8.5 sm:h-9 px-3 sm:px-4 text-xs sm:text-sm" :disabled="saving" @click="saveSettings">
           <span v-if="saving" class="i-lucide-loader-2 animate-spin" />
           <span>保存设置</span>
         </button>
@@ -280,48 +280,50 @@ onMounted(loadAll);
 
     <div v-if="loading" class="text-sm text-zinc-500">加载中...</div>
 
-    <TabsRoot v-else default-value="keys" class="space-y-5">
-      <TabsList class="inline-flex p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 gap-1">
+    <TabsRoot v-else default-value="keys" class="space-y-4 sm:space-y-5">
+      <TabsList
+        class="grid grid-cols-2 sm:inline-flex w-full sm:w-auto p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 gap-1"
+      >
         <TabsTrigger
           value="keys"
-          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+          class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm whitespace-nowrap"
         >
           密钥与环境
         </TabsTrigger>
         <TabsTrigger
           value="currency"
-          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+          class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm whitespace-nowrap"
         >
           货币与动态货币
         </TabsTrigger>
         <TabsTrigger
           value="methods"
-          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+          class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm whitespace-nowrap"
         >
           支付方式与通道
         </TabsTrigger>
         <TabsTrigger
           value="checkout"
-          class="px-3.5 py-1.5 rounded-lg text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm"
+          class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm whitespace-nowrap"
         >
           收银台与高级
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="keys" class="card-surface p-5 space-y-5">
+      <TabsContent value="keys" class="card-surface p-4 sm:p-5 space-y-5">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="当前运行环境" />
             <UiSelect v-model="form.mode" :options="modeOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel
               label="Webhook 回调地址"
               tip="在 Stripe Dashboard → Developers → Webhooks 添加此地址，并订阅 5 个结账/退款事件（点右上角「配置说明」查看清单）。"
             />
             <div class="flex gap-1.5">
-              <input readonly :value="webhookUrl" class="input-base font-mono text-xs" />
-              <button type="button" class="btn-secondary px-2.5 shrink-0" @click="copyWebhookUrl">
+              <input readonly :value="webhookUrl" class="input-base flex-1 min-w-0 font-mono text-xs" />
+              <button type="button" class="btn-secondary px-2.5 shrink-0" aria-label="复制 Webhook 地址" @click="copyWebhookUrl">
                 <span class="i-lucide-copy text-3.5" />
               </button>
             </div>
@@ -329,7 +331,7 @@ onMounted(loadAll);
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-          <div class="space-y-3.5">
+          <div class="space-y-3.5 min-w-0">
             <div class="text-sm font-semibold">测试环境 (Test)</div>
             <div>
               <FieldLabel label="Publishable Key" />
@@ -351,7 +353,7 @@ onMounted(loadAll);
             </div>
           </div>
 
-          <div class="space-y-3.5">
+          <div class="space-y-3.5 min-w-0">
             <div class="text-sm font-semibold">生产环境 (Live)</div>
             <div>
               <FieldLabel label="Publishable Key" />
@@ -372,16 +374,16 @@ onMounted(loadAll);
         </div>
       </TabsContent>
 
-      <TabsContent value="currency" class="card-surface p-5 space-y-5">
+      <TabsContent value="currency" class="card-surface p-4 sm:p-5 space-y-5">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
+          <div class="min-w-0">
             <FieldLabel
               label="易支付来单币种"
               tip="下游易支付商城传过来的 money 字段默认代表什么币种，通常国内发卡/商城为 CNY。"
             />
             <UiSelect v-model="form.inputCurrency" :options="currencyOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel
               label="Stripe 交易币种"
               tip="提交给 Stripe 结算的基准货币。若开启了动态货币，该币种同时作为换算基准。"
@@ -391,64 +393,64 @@ onMounted(loadAll);
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-zinc-100 dark:border-zinc-800">
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="汇率换算方式" />
             <UiSelect v-model="form.exchangeRateMode" :options="rateModeOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel
               label="固定 / 兜底汇率"
               :tip="`1 ${form.inputCurrency.toUpperCase()} 兑换多少 ${form.settlementCurrency.toUpperCase()}。自动汇率拉取失败时也会回退到此汇率。`"
             />
             <input v-model.number="form.fixedExchangeRate" type="number" step="0.0001" min="0.0001" class="input-base tabular-nums" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="汇率上浮 (%)" tip="在基础汇率上额外上浮的比例，用于覆盖汇损，填 0 表示不上浮。" />
             <input v-model.number="form.rateMarkupPercent" type="number" step="0.1" min="0" max="50" class="input-base tabular-nums" />
           </div>
         </div>
 
-        <div v-if="liveRateInfo" class="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 text-xs">
-          <span class="tabular-nums">
+        <div v-if="liveRateInfo" class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-zinc-50 dark:bg-zinc-950 text-xs">
+          <span class="tabular-nums break-words">
             当前生效汇率：1 {{ form.inputCurrency.toUpperCase() }} = {{ liveRateInfo.rate }} {{ form.settlementCurrency.toUpperCase() }}
             <span class="text-zinc-400 ml-1">({{ liveRateInfo.source }})</span>
           </span>
-          <button type="button" class="btn-ghost h-7 text-xs" @click="fetchRate(true)">
+          <button type="button" class="btn-ghost h-7 text-xs shrink-0" @click="fetchRate(true)">
             <span class="i-lucide-refresh-cw text-3" />
             <span>刷新汇率</span>
           </button>
         </div>
 
-        <div class="flex items-center justify-between pt-3 border-t border-zinc-100 dark:border-zinc-800">
+        <div class="flex items-center justify-between gap-3 pt-3 border-t border-zinc-100 dark:border-zinc-800">
           <FieldLabel
             label="开启 Stripe 动态货币 (Adaptive Pricing)"
             tip="开启后收银台会自动显示币种选择器，买家可按本地货币支付，结算仍自动回到你的 Stripe 结算币种。需同时在 Stripe 后台开启 Adaptive Pricing。"
-            class="mb-0!"
+            class="mb-0! min-w-0"
           />
           <UiSwitch v-model="form.adaptivePricingEnabled" />
         </div>
       </TabsContent>
 
       <TabsContent value="methods" class="space-y-5">
-        <div class="card-surface p-5 space-y-4">
-          <div class="flex items-center justify-between gap-2">
+        <div class="card-surface p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <FieldLabel
               label="Stripe 支付方式配置 (PMC)"
               tip="Stripe 官方推荐通过 Payment Method Configuration 动态控制可用支付方式。留空则使用你在 Stripe 后台设置的默认配置。"
               class="mb-0!"
             />
-            <button type="button" class="btn-secondary h-8 text-xs" :disabled="loadingPmcs" @click="fetchPmcs">
+            <button type="button" class="btn-secondary h-8 text-xs shrink-0" :disabled="loadingPmcs" @click="fetchPmcs">
               <span :class="loadingPmcs ? 'i-lucide-loader-2 animate-spin' : 'i-lucide-download'" />
               <span>从 Stripe 拉取</span>
             </button>
           </div>
 
-          <div class="flex flex-wrap gap-2">
+          <div>
             <input
               v-model="form.defaultPmcId"
               type="text"
               placeholder="留空使用默认配置，或填入 pmc_..."
-              class="input-base max-w-md font-mono text-xs"
+              class="input-base w-full sm:max-w-md font-mono text-xs"
             />
           </div>
 
@@ -457,7 +459,7 @@ onMounted(loadAll);
               v-for="p in pmcs"
               :key="p.id"
               type="button"
-              class="text-left p-3 rounded-xl border transition cursor-pointer bg-white dark:bg-zinc-950"
+              class="text-left p-3 rounded-xl border transition cursor-pointer bg-white dark:bg-zinc-950 min-w-0"
               :class="
                 form.defaultPmcId === p.id
                   ? 'border-zinc-900 dark:border-zinc-100'
@@ -465,9 +467,9 @@ onMounted(loadAll);
               "
               @click="form.defaultPmcId = form.defaultPmcId === p.id ? null : p.id"
             >
-              <div class="flex items-center justify-between text-sm font-medium">
-                <span>{{ p.name }}</span>
-                <span class="font-mono text-[11px] text-zinc-400">{{ p.id }}</span>
+              <div class="flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
+                <span class="truncate">{{ p.name }}</span>
+                <span class="font-mono text-[11px] text-zinc-400 break-all">{{ p.id }}</span>
               </div>
               <div class="text-xs text-zinc-500 mt-1 truncate">
                 已启用：{{ p.enabledMethods.join(', ') || '默认' }}
@@ -484,11 +486,11 @@ onMounted(loadAll);
               <div
                 v-for="m in excludableMethods"
                 :key="m.key"
-                class="flex items-center justify-between px-3 py-2 rounded-lg border border-zinc-200/80 dark:border-zinc-800"
+                class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-200/80 dark:border-zinc-800 min-w-0"
               >
-                <div class="flex items-center gap-2 text-sm">
-                  <span :class="[m.icon, 'text-zinc-500']" />
-                  <span>{{ m.label }}</span>
+                <div class="flex items-center gap-2 text-sm min-w-0">
+                  <span :class="[m.icon, 'text-zinc-500 shrink-0']" />
+                  <span class="truncate">{{ m.label }}</span>
                 </div>
                 <UiSwitch :model-value="isMethodEnabled(m.key)" @update:model-value="(v) => toggleMethodEnabled(m.key, v)" />
               </div>
@@ -497,89 +499,128 @@ onMounted(loadAll);
         </div>
 
         <div class="card-surface overflow-hidden">
-          <div class="flex items-center justify-between px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-800">
             <FieldLabel
               label="易支付通道映射"
               tip="将易支付参数 type（如 alipay、wxpay、card）映射到对应的 Stripe 支付方式；收银台会自动优先展示对应方式，并可单独指定该方式的 PMC。"
               class="mb-0!"
             />
-            <button type="button" class="btn-secondary h-8 text-xs" @click="openCreateChannel">
+            <button type="button" class="btn-secondary h-8 text-xs shrink-0" @click="openCreateChannel">
               <span class="i-lucide-plus" />
               <span>新增映射</span>
             </button>
           </div>
-          <table class="w-full text-sm text-left">
-            <thead class="text-xs text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
-              <tr>
-                <th class="px-4 py-2.5 font-medium">易支付 type</th>
-                <th class="px-4 py-2.5 font-medium">显示名称</th>
-                <th class="px-4 py-2.5 font-medium">Stripe 方式</th>
-                <th class="px-4 py-2.5 font-medium">状态</th>
-                <th class="px-4 py-2.5 font-medium text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
-              <tr v-for="ch in channels" :key="ch.id">
-                <td class="px-4 py-2.5 font-mono text-xs">{{ ch.epayType }}</td>
-                <td class="px-4 py-2.5">{{ ch.displayName }}</td>
-                <td class="px-4 py-2.5 font-mono text-xs text-zinc-500">{{ ch.stripePaymentMethodKey }}</td>
-                <td class="px-4 py-2.5 text-xs">{{ ch.enabled ? '启用' : '关闭' }}</td>
-                <td class="px-4 py-2.5 text-right space-x-1">
-                  <button type="button" class="btn-ghost text-xs" @click="openEditChannel(ch)">编辑</button>
-                  <button
-                    type="button"
-                    class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
-                    @click="deleteChannel(ch.id)"
-                  >
-                    删除
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+
+          <!-- Mobile card list -->
+          <div class="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800">
+            <div v-if="channels.length === 0" class="px-4 py-8 text-center text-sm text-zinc-400">暂无通道映射</div>
+            <div v-for="ch in channels" :key="ch.id" class="p-4 space-y-2">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="font-medium text-sm">{{ ch.displayName }}</div>
+                  <div class="text-xs font-mono text-zinc-400 mt-0.5 break-all">
+                    {{ ch.epayType }} → {{ ch.stripePaymentMethodKey }}
+                  </div>
+                </div>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+                  :class="
+                    ch.enabled
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                      : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+                  "
+                >
+                  {{ ch.enabled ? '启用' : '关闭' }}
+                </span>
+              </div>
+              <div class="flex justify-end gap-1.5 pt-1">
+                <button type="button" class="btn-secondary h-7 px-2.5 text-xs" @click="openEditChannel(ch)">编辑</button>
+                <button
+                  type="button"
+                  class="btn-ghost h-7 px-2 text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  @click="deleteChannel(ch.id)"
+                >
+                  删除
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Desktop table -->
+          <div class="hidden md:block overflow-x-auto">
+            <table class="w-full text-sm text-left">
+              <thead class="text-xs text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
+                <tr>
+                  <th class="px-4 py-2.5 font-medium">易支付 type</th>
+                  <th class="px-4 py-2.5 font-medium">显示名称</th>
+                  <th class="px-4 py-2.5 font-medium">Stripe 方式</th>
+                  <th class="px-4 py-2.5 font-medium">状态</th>
+                  <th class="px-4 py-2.5 font-medium text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800">
+                <tr v-for="ch in channels" :key="ch.id">
+                  <td class="px-4 py-2.5 font-mono text-xs">{{ ch.epayType }}</td>
+                  <td class="px-4 py-2.5">{{ ch.displayName }}</td>
+                  <td class="px-4 py-2.5 font-mono text-xs text-zinc-500">{{ ch.stripePaymentMethodKey }}</td>
+                  <td class="px-4 py-2.5 text-xs">{{ ch.enabled ? '启用' : '关闭' }}</td>
+                  <td class="px-4 py-2.5 text-right space-x-1 whitespace-nowrap">
+                    <button type="button" class="btn-ghost text-xs" @click="openEditChannel(ch)">编辑</button>
+                    <button
+                      type="button"
+                      class="btn-ghost text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      @click="deleteChannel(ch.id)"
+                    >
+                      删除
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </TabsContent>
 
-      <TabsContent value="checkout" class="card-surface p-5 space-y-4">
+      <TabsContent value="checkout" class="card-surface p-4 sm:p-5 space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
+          <div class="min-w-0">
             <FieldLabel
               label="Elements 外观主题"
               tip="用于浅色模式下的表单风格；当买家使用深色模式时，收银台与 Stripe 表单会自动切换为匹配的深色外观，避免黑白撞色。"
             />
             <UiSelect v-model="form.appearanceTheme" :options="themeOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="主色调" />
             <div class="flex items-center gap-2">
-              <input v-model="form.accentColor" type="color" class="h-9 w-11 rounded border border-zinc-200 dark:border-zinc-800 cursor-pointer" />
-              <input v-model="form.accentColor" type="text" class="input-base font-mono text-xs" />
+              <input v-model="form.accentColor" type="color" class="h-9 w-11 shrink-0 rounded border border-zinc-200 dark:border-zinc-800 cursor-pointer" />
+              <input v-model="form.accentColor" type="text" class="input-base flex-1 min-w-0 font-mono text-xs" />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="账单地址采集" />
             <UiSelect v-model="form.billingAddressCollection" :options="billingOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="对账单后缀" tip="买家信用卡账单上显示的简短英文备注（最多 22 位字母数字）。" />
             <input v-model="form.statementDescriptorSuffix" type="text" maxlength="22" placeholder="可选" class="input-base" />
           </div>
         </div>
 
         <div class="space-y-3 pt-3 border-t border-zinc-100 dark:border-zinc-800">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-3">
             <FieldLabel
               label="显示快捷钱包按钮 (Express Checkout)"
               tip="在支付表单上方直接展示 Apple Pay、Google Pay、Link 一键支付按钮。"
-              class="mb-0!"
+              class="mb-0! min-w-0"
             />
             <UiSwitch v-model="form.expressCheckoutEnabled" />
           </div>
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-3">
             <FieldLabel
               label="启用 Stripe 自动算税 (Stripe Tax)"
               tip="开启前请确保已在 Stripe Dashboard 的 Tax Registrations 中完成对应地区税务注册，否则不会计税。"
-              class="mb-0!"
+              class="mb-0! min-w-0"
             />
             <UiSwitch v-model="form.automaticTaxEnabled" />
           </div>
@@ -592,22 +633,22 @@ onMounted(loadAll);
 
     <UiDialog v-model:open="channelDialogOpen" :title="editingChannelId ? '编辑通道映射' : '新增通道映射'">
       <form class="space-y-4" @submit.prevent="saveChannel">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="易支付 type" required />
             <input v-model="channelForm.epayType" type="text" required placeholder="例如 alipay" class="input-base font-mono" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="收银台显示名称" required />
             <input v-model="channelForm.displayName" type="text" required placeholder="例如 支付宝" class="input-base" />
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="对应 Stripe 方式" />
             <UiSelect v-model="channelForm.stripePaymentMethodKey" :options="stripeMethodOptions" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="排序" />
             <input v-model.number="channelForm.sortOrder" type="number" class="input-base" />
           </div>
@@ -616,7 +657,7 @@ onMounted(loadAll);
           <FieldLabel label="专属 PMC ID" tip="可选，留空则沿用全局默认 PMC。" />
           <input v-model="channelForm.stripePmcId" type="text" placeholder="可选 pmc_..." class="input-base font-mono text-xs" />
         </div>
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-3">
           <span class="text-sm">启用</span>
           <UiSwitch v-model="channelForm.enabled" />
         </div>
@@ -631,24 +672,24 @@ onMounted(loadAll);
       <div class="space-y-4 text-sm">
         <div class="space-y-1.5">
           <div class="font-semibold">1. 受限密钥 (rk_) 最小权限</div>
-          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800">
-            <div>Checkout Sessions ............... Write</div>
-            <div>PaymentIntents .................. Read</div>
-            <div>Payment Method Configurations ... Read</div>
-            <div>Charges (含 Refunds) ............ Write</div>
-            <div>Balance (可选) .................. Read</div>
+          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 overflow-x-auto">
+            <div class="whitespace-nowrap">Checkout Sessions ............... Write</div>
+            <div class="whitespace-nowrap">PaymentIntents .................. Read</div>
+            <div class="whitespace-nowrap">Payment Method Configurations ... Read</div>
+            <div class="whitespace-nowrap">Charges (含 Refunds) ............ Write</div>
+            <div class="whitespace-nowrap">Balance (可选) .................. Read</div>
           </div>
         </div>
 
         <div class="space-y-1.5">
           <div class="font-semibold">2. Webhook 地址与必选事件</div>
           <div class="flex gap-1.5">
-            <input readonly :value="webhookUrl" class="input-base font-mono text-xs" />
-            <button type="button" class="btn-secondary px-2.5 shrink-0" @click="copyWebhookUrl">
+            <input readonly :value="webhookUrl" class="input-base flex-1 min-w-0 font-mono text-xs" />
+            <button type="button" class="btn-secondary px-2.5 shrink-0" aria-label="复制 Webhook 地址" @click="copyWebhookUrl">
               <span class="i-lucide-copy text-3.5" />
             </button>
           </div>
-          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800">
+          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 break-all">
             <div>checkout.session.completed</div>
             <div>checkout.session.async_payment_succeeded</div>
             <div>checkout.session.async_payment_failed</div>
@@ -659,7 +700,7 @@ onMounted(loadAll);
 
         <div class="space-y-1.5">
           <div class="font-semibold">3. 本地无公网调试命令</div>
-          <div class="text-xs font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 select-all">
+          <div class="text-xs font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 select-all break-all">
             stripe listen --forward-to http://localhost:3000/api/webhooks/stripe
           </div>
         </div>

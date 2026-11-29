@@ -20,11 +20,11 @@ defineProps<{
     <DialogPortal>
       <DialogOverlay class="fixed inset-0 z-70 bg-black/45 dark:bg-black/70 backdrop-blur-2px" />
       <DialogContent
-        class="fixed left-1/2 top-1/2 z-80 -translate-x-1/2 -translate-y-1/2 w-[92vw] max-h-[88vh] overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-5 shadow-2xl focus:outline-none"
+        class="fixed left-1/2 top-1/2 z-80 -translate-x-1/2 -translate-y-1/2 w-[calc(100vw-2rem)] sm:w-[92vw] max-h-[88dvh] overflow-y-auto overflow-x-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-4 sm:p-5 shadow-2xl focus:outline-none"
         :class="maxWidthClass || 'max-w-lg'"
       >
         <div class="flex items-center justify-between gap-3 mb-4">
-          <DialogTitle class="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+          <DialogTitle class="text-base font-semibold text-zinc-900 dark:text-zinc-100 min-w-0 truncate">
             {{ title }}
           </DialogTitle>
           <DialogClose as-child>
