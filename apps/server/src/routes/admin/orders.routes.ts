@@ -32,6 +32,7 @@ adminOrderRoutes.get('/', async (c) => {
         ilike(orders.tradeNo, `%${search}%`),
         ilike(orders.outTradeNo, `%${search}%`),
         ilike(orders.name, `%${search}%`),
+        ilike(orders.customerEmail, `%${search}%`),
         ilike(orders.stripePaymentIntentId, `%${search}%`),
       ),
     );

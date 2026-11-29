@@ -78,6 +78,7 @@ epayV2Routes.post('/api/pay/create', async (c) => {
   const notifyUrl = params.notify_url || '';
   const returnUrl = params.return_url || '';
   const epayType = params.type || params.channel || '';
+  const customerEmail = params.customer_email || params.email || '';
   const parsedMoney = Number(moneyStr);
 
   if (!outTradeNo || !name || !notifyUrl || !Number.isFinite(parsedMoney) || parsedMoney <= 0) {
@@ -94,6 +95,7 @@ epayV2Routes.post('/api/pay/create', async (c) => {
       epayType,
       notifyUrl,
       returnUrl,
+      customerEmail,
       param: params.param || '',
       clientIp: params.clientip || getClientIp(c),
     });
@@ -156,6 +158,7 @@ epayV2Routes.post('/api/pay/query', async (c) => {
         order.settlementCurrency,
       ),
       settlement_currency: order.settlementCurrency.toUpperCase(),
+      buyer: order.customerEmail || '',
     }),
   );
 });

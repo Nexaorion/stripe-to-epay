@@ -25,6 +25,7 @@ interface CashierResponse {
     tradeNo: string;
     outTradeNo: string;
     name: string;
+    customerEmail?: string;
     status: string;
     merchantName: string;
     selectedMethodKey: string | null;
@@ -378,6 +379,8 @@ const isCurrencyConverted = computed(() => {
   return data.value.order.originalCurrency !== data.value.order.settlementCurrency;
 });
 
+const isEmailLocked = computed(() => Boolean(data.value?.order.customerEmail));
+
 function unmountElements() {
   paymentElement?.unmount();
   currencyElement?.unmount();
@@ -515,6 +518,7 @@ async function loadOrder() {
   try {
     const res = await api.get<CashierResponse>(`/api/cashier/${encodeURIComponent(tradeNo.value)}`);
     data.value = res;
+    email.value = res.order.customerEmail || '';
     startCountdown(res.order.expiresAt);
     loading.value = false;
     await mountStripeElements(res);
@@ -525,7 +529,7 @@ async function loadOrder() {
 }
 
 async function handleEmailBlur() {
-  if (!checkoutActions) return;
+  if (isEmailLocked.value || !checkoutActions) return;
   const trimmed = email.value.trim();
   if (!trimmed) return;
   if (checkoutActions.getSession().email === trimmed) {
@@ -543,7 +547,7 @@ async function handleEmailBlur() {
 async function handlePay() {
   if (!checkoutActions || submitting.value) return;
   const trimmedEmail = email.value.trim();
-  if (!trimmedEmail) {
+  if (!isEmailLocked.value && !trimmedEmail) {
     emailError.value = '请输入电子邮箱地址';
     emailInputEl.value?.focus();
     return;
@@ -553,7 +557,7 @@ async function handlePay() {
   paymentError.value = '';
   emailError.value = '';
   try {
-    if (checkoutActions.getSession().email !== trimmedEmail) {
+    if (!isEmailLocked.value && checkoutActions.getSession().email !== trimmedEmail) {
       const emailRes = await checkoutActions.updateEmail(trimmedEmail);
       if (emailRes.type === 'error') {
         emailError.value = emailRes.error.message;
@@ -674,6 +678,12 @@ onUnmounted(() => {
                     {{ data.order.outTradeNo }}
                   </span>
                 </div>
+                <div v-if="data.order.customerEmail" class="flex items-start justify-between gap-4">
+                  <span class="text-zinc-500 dark:text-zinc-400 shrink-0">用户邮箱</span>
+                  <span class="text-xs text-zinc-700 dark:text-zinc-300 break-all text-right pt-0.5">
+                    {{ data.order.customerEmail }}
+                  </span>
+                </div>
                 <div class="flex items-center justify-between gap-4">
                   <span class="text-zinc-500 dark:text-zinc-400 shrink-0">商品金额</span>
                   <span class="tabular-nums font-medium text-zinc-900 dark:text-zinc-100">
@@ -725,9 +735,18 @@ onUnmounted(() => {
             </div>
 
             <div class="mb-4">
-              <label for="checkout-email" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
-                电子邮箱 <span class="text-red-500">*</span>
-              </label>
+              <div class="flex items-center justify-between gap-2 mb-1.5">
+                <label for="checkout-email" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  电子邮箱 <span v-if="!isEmailLocked" class="text-red-500">*</span>
+                </label>
+                <span
+                  v-if="isEmailLocked"
+                  class="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400"
+                >
+                  <span class="i-lucide-lock text-3" />
+                  <span>已锁定，不可修改</span>
+                </span>
+              </div>
               <input
                 id="checkout-email"
                 ref="emailInputEl"
@@ -737,8 +756,14 @@ onUnmounted(() => {
                 inputmode="email"
                 placeholder="name@example.com"
                 class="input-base !h-10"
-                :class="emailError ? '!border-red-400 dark:!border-red-700 focus:!border-red-500 focus:!ring-red-500/20' : ''"
-                :disabled="submitting"
+                :class="[
+                  emailError ? '!border-red-400 dark:!border-red-700 focus:!border-red-500 focus:!ring-red-500/20' : '',
+                  isEmailLocked
+                    ? '!bg-zinc-100 dark:!bg-zinc-800/70 !text-zinc-600 dark:!text-zinc-300 cursor-not-allowed'
+                    : '',
+                ]"
+                :readonly="isEmailLocked"
+                :disabled="submitting || isEmailLocked"
                 @input="emailError = ''"
                 @blur="handleEmailBlur"
               />

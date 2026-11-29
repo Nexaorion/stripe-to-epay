@@ -45,4 +45,30 @@ describe('epay-sign', () => {
     expect(isTimestampFresh(nowSec - 290)).toBe(true);
     expect(isTimestampFresh(nowSec - 400)).toBe(false);
   });
+
+  it('signs and verifies V1 MD5 and V2 RSA2 payloads containing customer_email and unicode product name', () => {
+    const payload = {
+      pid: '1001',
+      out_trade_no: 'XB202611290001',
+      name: '旗舰版订阅 (年付) + 100% 流量',
+      money: '199.00',
+      customer_email: 'alice+vip@example.com',
+      notify_url: 'https://xboard.example.com/api/v1/guest/payment/notify/StripeToEpay/abc12345',
+      return_url: 'https://xboard.example.com/#/order/XB202611290001',
+    };
+
+    const signString = buildEpaySignString(payload);
+    expect(signString).toContain('customer_email=alice+vip@example.com');
+    expect(signString).toContain('name=旗舰版订阅 (年付) + 100% 流量');
+
+    const md5Sign = signEpayMd5(payload, 'xboard_secret');
+    expect(verifyEpayMd5(payload, 'xboard_secret', md5Sign)).toBe(true);
+    expect(verifyEpayMd5({ ...payload, customer_email: 'evil@example.com' }, 'xboard_secret', md5Sign)).toBe(false);
+
+    const { publicKey, privateKey } = generateRsaKeyPair();
+    const v2Payload = { ...payload, timestamp: '1700000000' };
+    const rsaSign = signEpayRsa2(v2Payload, privateKey);
+    expect(verifyEpayRsa2(v2Payload, publicKey, rsaSign)).toBe(true);
+    expect(verifyEpayRsa2({ ...v2Payload, customer_email: 'evil@example.com' }, publicKey, rsaSign)).toBe(false);
+  });
 });

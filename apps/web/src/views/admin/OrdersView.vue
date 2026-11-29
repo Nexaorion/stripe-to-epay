@@ -23,6 +23,8 @@ interface OrderItem {
   merchantPid: string;
   protocol: string;
   name: string;
+  customerEmail?: string;
+  param?: string;
   originalAmountMinor: number;
   originalCurrency: string;
   settlementCurrency: string;
@@ -178,8 +180,8 @@ onMounted(fetchOrders);
         <input
           v-model="search"
           type="text"
-          placeholder="单号 / 商品名 / PaymentIntent"
-          class="input-base w-full sm:w-60"
+          placeholder="单号 / 商品名 / 邮箱 / PaymentIntent"
+          class="input-base w-full sm:w-64"
           @keyup.enter="page = 1; fetchOrders()"
         />
         <div class="flex items-center gap-2 w-full sm:w-auto">
@@ -200,6 +202,9 @@ onMounted(fetchOrders);
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="font-medium text-sm truncate">{{ o.name }}</div>
+              <div v-if="o.customerEmail" class="text-xs text-zinc-500 dark:text-zinc-400 break-all mt-0.5">
+                {{ o.customerEmail }}
+              </div>
               <div class="text-xs font-mono text-zinc-400 break-all mt-0.5">{{ o.outTradeNo }}</div>
             </div>
             <div class="text-right shrink-0 tabular-nums">
@@ -272,6 +277,9 @@ onMounted(fetchOrders);
             <tr v-for="o in items" :key="o.id" class="hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40">
               <td class="px-4 py-3">
                 <div class="font-medium">{{ o.name }}</div>
+                <div v-if="o.customerEmail" class="text-xs text-zinc-500 dark:text-zinc-400 break-all">
+                  {{ o.customerEmail }}
+                </div>
                 <div class="text-xs font-mono text-zinc-400">{{ o.outTradeNo }} · {{ o.tradeNo }}</div>
               </td>
               <td class="px-4 py-3">
@@ -342,6 +350,18 @@ onMounted(fetchOrders);
     <UiDialog v-model:open="detailOpen" title="订单详情" max-width-class="max-w-2xl">
       <div v-if="detail" class="space-y-4 text-sm">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-100 dark:border-zinc-800">
+          <div class="sm:col-span-2 min-w-0">
+            <div class="text-xs text-zinc-400">商品名称</div>
+            <div class="font-medium text-sm mt-0.5 break-all">{{ detail.order.name }}</div>
+          </div>
+          <div v-if="detail.order.customerEmail" class="sm:col-span-2 min-w-0">
+            <div class="text-xs text-zinc-400">用户邮箱</div>
+            <div class="text-xs mt-0.5 break-all">{{ detail.order.customerEmail }}</div>
+          </div>
+          <div v-if="detail.order.param" class="sm:col-span-2 min-w-0">
+            <div class="text-xs text-zinc-400">附加参数</div>
+            <div class="font-mono text-xs mt-0.5 break-all">{{ detail.order.param }}</div>
+          </div>
           <div class="min-w-0">
             <div class="text-xs text-zinc-400">网关单号</div>
             <div class="font-mono text-xs mt-0.5 break-all">{{ detail.order.tradeNo }}</div>

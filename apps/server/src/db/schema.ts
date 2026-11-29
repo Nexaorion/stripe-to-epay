@@ -44,6 +44,7 @@ export const orders = pgTable(
     epayType: text('epay_type').notNull().default(''),
     selectedMethodKey: text('selected_method_key'),
     name: text('name').notNull(),
+    customerEmail: text('customer_email').notNull().default(''),
     param: text('param').notNull().default(''),
     notifyUrl: text('notify_url').notNull(),
     returnUrl: text('return_url').notNull().default(''),

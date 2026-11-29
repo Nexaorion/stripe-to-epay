@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS orders (
   epay_type TEXT NOT NULL DEFAULT '',
   selected_method_key TEXT,
   name TEXT NOT NULL,
+  customer_email TEXT NOT NULL DEFAULT '',
   param TEXT NOT NULL DEFAULT '',
   notify_url TEXT NOT NULL,
   return_url TEXT NOT NULL DEFAULT '',
@@ -215,6 +216,8 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit_logs (created_at);
+
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '';
 `;
 
 export async function ensureDatabaseReady(): Promise<void> {
