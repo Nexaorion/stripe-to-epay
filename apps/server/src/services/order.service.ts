@@ -41,6 +41,53 @@ export async function loadFeeRules(): Promise<FeeRuleInput[]> {
   }));
 }
 
+/**
+ * Retire an existing Stripe Checkout Session before clearing or replacing it.
+ * Already-expired sessions count as retired; paid sessions are synced and reject replacement;
+ * transient errors propagate so the session reference is retained for retry.
+ */
+async function retireStripeCheckoutSession(stripe: Stripe, sessionId: string): Promise<void> {
+  try {
+    await stripe.checkout.sessions.expire(sessionId);
+    return;
+  } catch (err) {
+    const existingSession = await stripe.checkout.sessions.retrieve(sessionId).catch(() => null);
+    if (existingSession?.status === 'expired') {
+      return;
+    }
+    if (existingSession?.payment_status === 'paid' || existingSession?.status === 'complete') {
+      await markOrderPaidFromStripeSession(existingSession);
+      throw new Error('该订单已在 Stripe 完成支付，请勿重复创建会话');
+    }
+    throw err instanceof Error ? err : new Error('关闭旧 Stripe 支付会话失败，请稍后重试');
+  }
+}
+
+async function retireOrderStripeSession(
+  order: typeof orders.$inferSelect,
+  stripe?: Stripe,
+): Promise<typeof orders.$inferSelect> {
+  if (!order.stripeSessionId) {
+    return order;
+  }
+
+  const activeStripe = stripe ?? (await getActiveStripeContext()).stripe;
+  await retireStripeCheckoutSession(activeStripe, order.stripeSessionId);
+
+  const db = getDb();
+  const [cleared] = await db
+    .update(orders)
+    .set({
+      stripeSessionId: null,
+      stripeClientSecretEnc: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(orders.id, order.id))
+    .returning();
+
+  return cleared ?? { ...order, stripeSessionId: null, stripeClientSecretEnc: null };
+}
+
 export async function createOrReuseOrder(params: {
   merchant: typeof merchants.$inferSelect;
   protocol: EpayProtocol;
@@ -66,20 +113,26 @@ export async function createOrReuseOrder(params: {
       throw new Error('该商户订单号已支付，请勿重复下单');
     }
     if (existing.status === 'pending' && existing.expiresAt > new Date()) {
-      if (!existing.customerEmail && normalizedEmail) {
+      let current = existing;
+      const needsEmailPatch = !current.customerEmail && normalizedEmail !== '';
+      if (needsEmailPatch) {
         const [patched] = await db
           .update(orders)
           .set({
             customerEmail: normalizedEmail,
-            stripeSessionId: null,
             stripeClientSecretEnc: null,
             updatedAt: new Date(),
           })
-          .where(eq(orders.id, existing.id))
+          .where(eq(orders.id, current.id))
           .returning();
-        return patched!;
+        current = patched!;
       }
-      return existing;
+
+      if (current.stripeSessionId && (needsEmailPatch || !current.stripeClientSecretEnc)) {
+        return await retireOrderStripeSession(current);
+      }
+
+      return current;
     }
   }
 
@@ -122,6 +175,9 @@ export async function createOrReuseOrder(params: {
   const expiresAt = new Date(Date.now() + siteSettings.orderExpireMinutes * 60_000);
 
   if (existing) {
+    if (existing.stripeSessionId) {
+      await retireOrderStripeSession(existing);
+    }
     const [updated] = await db
       .update(orders)
       .set({
@@ -251,11 +307,7 @@ export async function ensureStripeCheckoutSession(
   }
 
   if (order.stripeSessionId) {
-    try {
-      await stripe.checkout.sessions.expire(order.stripeSessionId);
-    } catch {
-      // Session may already be expired or completed; ignore safely.
-    }
+    await retireOrderStripeSession(order, stripe);
   }
 
   const lineItems: Stripe.Checkout.SessionCreateParams.LineItem[] = [
