@@ -172,25 +172,85 @@ onMounted(fetchOrders);
 
 <template>
   <div class="space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <h1 class="text-xl font-semibold">订单</h1>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-2">
         <input
           v-model="search"
           type="text"
           placeholder="单号 / 商品名 / PaymentIntent"
-          class="input-base w-60"
+          class="input-base w-full sm:w-60"
           @keyup.enter="page = 1; fetchOrders()"
         />
-        <div class="w-34">
-          <UiSelect v-model="statusFilter" :options="statusOptions" />
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <div class="flex-1 sm:flex-none sm:w-34 min-w-0">
+            <UiSelect v-model="statusFilter" :options="statusOptions" />
+          </div>
+          <button type="button" class="btn-secondary shrink-0" @click="page = 1; fetchOrders()">查询</button>
         </div>
-        <button type="button" class="btn-secondary" @click="page = 1; fetchOrders()">查询</button>
       </div>
     </div>
 
     <div class="card-surface overflow-hidden">
-      <div class="overflow-x-auto">
+      <!-- Mobile card list -->
+      <div class="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800">
+        <div v-if="loading" class="px-4 py-8 text-center text-sm text-zinc-400">加载中...</div>
+        <div v-else-if="items.length === 0" class="px-4 py-8 text-center text-sm text-zinc-400">暂无订单</div>
+        <div v-for="o in items" :key="o.id" class="p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="font-medium text-sm truncate">{{ o.name }}</div>
+              <div class="text-xs font-mono text-zinc-400 break-all mt-0.5">{{ o.outTradeNo }}</div>
+            </div>
+            <div class="text-right shrink-0 tabular-nums">
+              <div class="font-semibold text-sm">
+                {{ formatMinorMoney(o.payableAmountMinor, o.settlementCurrency) }}
+              </div>
+              <div v-if="o.buyerFeeMinor > 0 || o.merchantFeeMinor > 0" class="text-[11px] text-zinc-400">
+                费 {{ formatMinorMoney(o.buyerFeeMinor + o.merchantFeeMinor, o.settlementCurrency) }}
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                :class="
+                  o.status === 'paid'
+                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                    : o.status === 'pending'
+                      ? 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                      : o.status === 'partial_refunded' || o.status === 'refunded'
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                        : 'bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300'
+                "
+              >
+                {{ ORDER_STATUS_LABELS[o.status] || o.status }}
+              </span>
+              <span
+                class="text-[11px]"
+                :class="
+                  o.notifyStatus === 'success'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : o.notifyStatus === 'failed'
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-zinc-400 dark:text-zinc-500'
+                "
+              >
+                回调{{ NOTIFY_STATUS_LABELS[o.notifyStatus] || o.notifyStatus }}
+              </span>
+              <span class="text-zinc-400 truncate">· {{ o.merchantName }}</span>
+            </div>
+            <button type="button" class="btn-secondary h-7 px-2.5 text-xs shrink-0" @click="openDetail(o.id)">
+              详情
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop table -->
+      <div class="hidden md:block overflow-x-auto">
         <table class="w-full text-sm text-left">
           <thead class="text-xs text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
             <tr>
@@ -218,13 +278,13 @@ onMounted(fetchOrders);
                 <div>{{ o.merchantName }}</div>
                 <div class="text-xs text-zinc-400 uppercase">{{ o.protocol }} · {{ o.merchantPid }}</div>
               </td>
-              <td class="px-4 py-3 tabular-nums">
+              <td class="px-4 py-3 tabular-nums whitespace-nowrap">
                 <div class="font-medium">{{ formatMinorMoney(o.payableAmountMinor, o.settlementCurrency) }}</div>
                 <div v-if="o.buyerFeeMinor > 0 || o.merchantFeeMinor > 0" class="text-xs text-zinc-400">
                   费 {{ formatMinorMoney(o.buyerFeeMinor + o.merchantFeeMinor, o.settlementCurrency) }}
                 </div>
               </td>
-              <td class="px-4 py-3">
+              <td class="px-4 py-3 whitespace-nowrap">
                 <span
                   class="px-2 py-0.5 rounded-full text-xs font-medium"
                   :class="
@@ -240,7 +300,7 @@ onMounted(fetchOrders);
                   {{ ORDER_STATUS_LABELS[o.status] || o.status }}
                 </span>
               </td>
-              <td class="px-4 py-3 text-xs">
+              <td class="px-4 py-3 text-xs whitespace-nowrap">
                 <span
                   :class="
                     o.notifyStatus === 'success'
@@ -253,7 +313,7 @@ onMounted(fetchOrders);
                   {{ NOTIFY_STATUS_LABELS[o.notifyStatus] || o.notifyStatus }}
                 </span>
               </td>
-              <td class="px-4 py-3 text-right">
+              <td class="px-4 py-3 text-right whitespace-nowrap">
                 <button type="button" class="btn-ghost text-xs" @click="openDetail(o.id)">详情</button>
               </td>
             </tr>
@@ -281,22 +341,22 @@ onMounted(fetchOrders);
 
     <UiDialog v-model:open="detailOpen" title="订单详情" max-width-class="max-w-2xl">
       <div v-if="detail" class="space-y-4 text-sm">
-        <div class="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-100 dark:border-zinc-800">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-950 border border-zinc-100 dark:border-zinc-800">
+          <div class="min-w-0">
             <div class="text-xs text-zinc-400">网关单号</div>
-            <div class="font-mono text-xs mt-0.5">{{ detail.order.tradeNo }}</div>
+            <div class="font-mono text-xs mt-0.5 break-all">{{ detail.order.tradeNo }}</div>
           </div>
-          <div>
+          <div class="min-w-0">
             <div class="text-xs text-zinc-400">商户单号</div>
-            <div class="font-mono text-xs mt-0.5">{{ detail.order.outTradeNo }}</div>
+            <div class="font-mono text-xs mt-0.5 break-all">{{ detail.order.outTradeNo }}</div>
           </div>
-          <div>
+          <div class="min-w-0">
             <div class="text-xs text-zinc-400">原单金额</div>
             <div class="font-medium tabular-nums mt-0.5">
               {{ formatMinorMoney(detail.order.originalAmountMinor, detail.order.originalCurrency) }}
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <div class="text-xs text-zinc-400">Stripe 实付</div>
             <div class="font-medium tabular-nums mt-0.5">
               {{ formatMinorMoney(detail.order.payableAmountMinor, detail.order.settlementCurrency) }}
@@ -305,15 +365,15 @@ onMounted(fetchOrders);
               </span>
             </div>
           </div>
-          <div v-if="detail.order.adaptiveCurrency">
+          <div v-if="detail.order.adaptiveCurrency" class="min-w-0">
             <div class="text-xs text-zinc-400">动态货币实付</div>
             <div class="font-medium tabular-nums mt-0.5">
               {{ formatMinorMoney(detail.order.adaptiveAmountMinor ?? 0, detail.order.adaptiveCurrency) }}
             </div>
           </div>
-          <div v-if="detail.order.stripePaymentIntentId">
+          <div v-if="detail.order.stripePaymentIntentId" class="min-w-0">
             <div class="text-xs text-zinc-400">PaymentIntent</div>
-            <div class="font-mono text-xs mt-0.5">{{ detail.order.stripePaymentIntentId }}</div>
+            <div class="font-mono text-xs mt-0.5 break-all">{{ detail.order.stripePaymentIntentId }}</div>
           </div>
         </div>
 
@@ -363,9 +423,9 @@ onMounted(fetchOrders);
           <div
             v-for="r in detail.refunds"
             :key="r.id"
-            class="flex items-center justify-between text-xs px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950"
+            class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950"
           >
-            <span class="font-mono">{{ r.refundNo }}</span>
+            <span class="font-mono break-all">{{ r.refundNo }}</span>
             <span class="tabular-nums font-medium">{{ formatMinorMoney(r.amountMinor, r.currency) }}</span>
             <span class="text-zinc-500">{{ r.status }}</span>
           </div>
@@ -376,11 +436,24 @@ onMounted(fetchOrders);
           <div
             v-for="log in detail.notifyLogs"
             :key="log.id"
-            class="text-xs px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950 flex items-center justify-between gap-2"
+            class="text-xs px-3 py-2 rounded-lg bg-zinc-50 dark:bg-zinc-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2"
           >
-            <span>第 {{ log.attempt }} 次 · HTTP {{ log.httpStatus ?? 'ERR' }}</span>
-            <span class="truncate max-w-60 text-zinc-400">{{ log.errorMessage || log.responseBody || '-' }}</span>
-            <span :class="log.succeeded ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">
+            <div class="flex items-center justify-between gap-2">
+              <span class="shrink-0">第 {{ log.attempt }} 次 · HTTP {{ log.httpStatus ?? 'ERR' }}</span>
+              <span
+                class="sm:hidden shrink-0"
+                :class="log.succeeded ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'"
+              >
+                {{ log.succeeded ? '成功' : '失败' }}
+              </span>
+            </div>
+            <span class="break-all sm:truncate sm:max-w-60 text-zinc-400 min-w-0">
+              {{ log.errorMessage || log.responseBody || '-' }}
+            </span>
+            <span
+              class="hidden sm:inline shrink-0"
+              :class="log.succeeded ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'"
+            >
               {{ log.succeeded ? '成功' : '失败' }}
             </span>
           </div>
@@ -397,8 +470,8 @@ onMounted(fetchOrders);
           />
           <input v-model="refundAmount" type="number" step="0.01" class="input-base" />
         </div>
-        <div class="flex items-center justify-between">
-          <FieldLabel label="同时退还手续费" tip="关闭时默认只退商品金额，不退买家已付手续费。" />
+        <div class="flex items-center justify-between gap-3">
+          <FieldLabel label="同时退还手续费" tip="关闭时默认只退商品金额，不退买家已付手续费。" class="mb-0!" />
           <UiSwitch v-model="refundIncludeFee" />
         </div>
         <div class="flex justify-end gap-2 pt-2">

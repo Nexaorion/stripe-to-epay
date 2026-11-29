@@ -156,7 +156,7 @@ onMounted(load);
 
 <template>
   <div class="space-y-5">
-    <div class="flex items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-xl font-semibold">商户</h1>
       <button type="button" class="btn-primary" @click="openCreate">
         <span class="i-lucide-plus" />
@@ -165,7 +165,57 @@ onMounted(load);
     </div>
 
     <div class="card-surface overflow-hidden">
-      <div class="overflow-x-auto">
+      <!-- Mobile card list -->
+      <div class="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800">
+        <div v-if="loading" class="px-4 py-8 text-center text-sm text-zinc-400">加载中...</div>
+        <div v-else-if="list.length === 0" class="px-4 py-8 text-center text-sm text-zinc-400">暂无商户</div>
+        <div v-for="m in list" :key="m.id" class="p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="font-medium text-sm truncate">{{ m.name }}</div>
+              <div class="text-xs text-zinc-400 font-mono mt-0.5">
+                PID {{ m.pid }} · <span class="uppercase">{{ m.epayVersion }}</span>
+              </div>
+            </div>
+            <span
+              class="px-2 py-0.5 rounded-full text-xs font-medium shrink-0"
+              :class="
+                m.status === 'active'
+                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                  : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400'
+              "
+            >
+              {{ m.status === 'active' ? '启用' : '禁用' }}
+            </span>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="text-zinc-500 shrink-0">MD5 密钥</span>
+            <button
+              type="button"
+              class="font-mono text-xs text-zinc-600 dark:text-zinc-300 hover:underline bg-transparent border-0 p-0 cursor-pointer truncate"
+              @click="copyText(m.md5Key, ' MD5 密钥')"
+            >
+              {{ m.md5Key.slice(0, 8) }}••••{{ m.md5Key.slice(-4) }}
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-zinc-100 dark:border-zinc-800/80">
+            <button type="button" class="btn-secondary h-7 px-2.5 text-xs" @click="openKeys(m)">对接信息</button>
+            <button type="button" class="btn-secondary h-7 px-2.5 text-xs" @click="openEdit(m)">编辑</button>
+            <button
+              type="button"
+              class="btn-ghost h-7 px-2.5 text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40"
+              @click="removeMerchant(m)"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop table -->
+      <div class="hidden md:block overflow-x-auto">
         <table class="w-full text-sm text-left">
           <thead class="text-xs text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
             <tr>
@@ -194,7 +244,7 @@ onMounted(load);
                   {{ m.md5Key.slice(0, 8) }}••••{{ m.md5Key.slice(-4) }}
                 </button>
               </td>
-              <td class="px-4 py-3">
+              <td class="px-4 py-3 whitespace-nowrap">
                 <span
                   class="px-2 py-0.5 rounded-full text-xs font-medium"
                   :class="
@@ -206,7 +256,7 @@ onMounted(load);
                   {{ m.status === 'active' ? '启用' : '禁用' }}
                 </span>
               </td>
-              <td class="px-4 py-3 text-right space-x-1">
+              <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                 <button type="button" class="btn-ghost text-xs" @click="openKeys(m)">对接信息</button>
                 <button type="button" class="btn-ghost text-xs" @click="openEdit(m)">编辑</button>
                 <button
@@ -225,23 +275,23 @@ onMounted(load);
 
     <UiDialog v-model:open="dialogOpen" :title="editingId ? '编辑商户' : '新增商户'">
       <form class="space-y-4" @submit.prevent="save">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="商户 PID" required />
             <input v-model="form.pid" type="text" required class="input-base font-mono" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="商户名称" required />
             <input v-model="form.name" type="text" required class="input-base" />
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="协议版本" />
             <UiSelect v-model="form.epayVersion" :options="versionOpts" />
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="状态" />
             <UiSelect v-model="form.status" :options="statusOpts" />
           </div>
@@ -279,24 +329,24 @@ onMounted(load);
 
     <UiDialog v-model:open="keyDialogOpen" title="对接密钥与接口" max-width-class="max-w-xl">
       <div v-if="activeMerchant" class="space-y-4 text-sm">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <FieldLabel label="PID" />
             <div class="flex gap-1.5">
-              <input readonly :value="activeMerchant.pid" class="input-base font-mono text-xs" />
-              <button type="button" class="btn-secondary px-2.5" @click="copyText(activeMerchant.pid, ' PID')">
+              <input readonly :value="activeMerchant.pid" class="input-base flex-1 min-w-0 font-mono text-xs" />
+              <button type="button" class="btn-secondary px-2.5 shrink-0" aria-label="复制 PID" @click="copyText(activeMerchant.pid, ' PID')">
                 <span class="i-lucide-copy text-3.5" />
               </button>
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <FieldLabel label="V1 MD5 密钥" />
             <div class="flex gap-1.5">
-              <input readonly :value="activeMerchant.md5Key" class="input-base font-mono text-xs" />
-              <button type="button" class="btn-secondary px-2.5" @click="copyText(activeMerchant.md5Key, ' MD5 密钥')">
+              <input readonly :value="activeMerchant.md5Key" class="input-base flex-1 min-w-0 font-mono text-xs" />
+              <button type="button" class="btn-secondary px-2.5 shrink-0" aria-label="复制 MD5 密钥" @click="copyText(activeMerchant.md5Key, ' MD5 密钥')">
                 <span class="i-lucide-copy text-3.5" />
               </button>
-              <button type="button" class="btn-secondary px-2.5" title="重置密钥" @click="resetKey(activeMerchant, 'md5')">
+              <button type="button" class="btn-secondary px-2.5 shrink-0" title="重置密钥" aria-label="重置密钥" @click="resetKey(activeMerchant, 'md5')">
                 <span class="i-lucide-refresh-cw text-3.5" />
               </button>
             </div>
@@ -304,12 +354,13 @@ onMounted(load);
         </div>
 
         <div>
-          <div class="flex items-center justify-between mb-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
             <FieldLabel
               label="平台 RSA2 公钥 (V2 验签用)"
               tip="将此公钥填到下游商户系统的「平台公钥」配置里，用于验证网关返回的异步回调签名。"
+              class="mb-0!"
             />
-            <div class="flex gap-1.5">
+            <div class="flex gap-1.5 shrink-0">
               <button
                 type="button"
                 class="btn-ghost text-xs h-7"
@@ -334,7 +385,7 @@ onMounted(load);
           />
         </div>
 
-        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 space-y-1 text-xs font-mono text-zinc-600 dark:text-zinc-300">
+        <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 space-y-1 text-xs font-mono text-zinc-600 dark:text-zinc-300 break-all">
           <div>V1 跳转支付：/submit.php</div>
           <div>V1 API 下单：/mapi.php</div>
           <div>V1 查单/退款：/api.php?act=order|orders|query|refund</div>

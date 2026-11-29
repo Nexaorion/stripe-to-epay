@@ -124,9 +124,9 @@ onMounted(async () => {
       </button>
     </header>
 
-    <main class="flex-1 flex items-center justify-center px-4 pb-14 pt-2">
+    <main class="flex-1 flex items-center justify-center px-4 pb-12 pt-2">
       <div class="w-full max-w-[396px]">
-        <div class="card-surface p-7 sm:p-8">
+        <div class="card-surface p-5 sm:p-8">
           <div class="flex items-center gap-3 pb-6 mb-6 border-b border-zinc-100 dark:border-zinc-800/90">
             <BrandMark size="lg" />
             <div class="min-w-0">
@@ -194,7 +194,7 @@ onMounted(async () => {
                 otp
                 type="text"
                 placeholder=""
-                class="flex items-center gap-2"
+                class="flex items-center gap-1.5 sm:gap-2"
                 @complete="submitTotp"
               >
                 <template v-for="i in 6" :key="i">
@@ -208,7 +208,7 @@ onMounted(async () => {
                     inputmode="numeric"
                     autocomplete="one-time-code"
                     :disabled="loading"
-                    class="flex-1 min-w-0 h-12 text-center text-lg font-semibold tabular-nums rounded-lg border transition outline-none disabled:opacity-50"
+                    class="flex-1 min-w-0 h-11 sm:h-12 text-center text-base sm:text-lg font-semibold tabular-nums rounded-lg border transition outline-none disabled:opacity-50"
                     :class="[
                       errorMsg
                         ? 'border-red-300 dark:border-red-800/80 bg-red-50/40 dark:bg-red-950/20 text-zinc-900 dark:text-zinc-100 focus:border-red-500 focus:ring-2 focus:ring-red-500/20'
@@ -248,8 +248,8 @@ onMounted(async () => {
           </form>
         </div>
 
-        <div class="mt-5 flex items-center justify-center gap-1.5 text-xs text-zinc-400 dark:text-zinc-500">
-          <span class="i-lucide-shield-check text-3.5" />
+        <div class="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-center text-xs text-zinc-400 dark:text-zinc-500">
+          <span class="i-lucide-shield-check text-3.5 shrink-0" />
           <span>支持粘贴 6 位验证码自动提交 · 仅限管理员访问</span>
         </div>
       </div>
