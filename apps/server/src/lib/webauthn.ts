@@ -49,7 +49,7 @@ export async function createPasskeyRegistrationOptions(
     attestationType: 'none',
     authenticatorSelection: {
       residentKey: 'preferred',
-      userVerification: 'preferred',
+      userVerification: 'required',
     },
     excludeCredentials: existingCredentialIds.map((id) => ({ id })),
   });
@@ -65,7 +65,7 @@ export async function verifyPasskeyRegistration(
     expectedChallenge,
     expectedOrigin: env.rpOrigin,
     expectedRPID: env.rpId,
-    requireUserVerification: false,
+    requireUserVerification: true,
   });
 }
 
@@ -75,7 +75,7 @@ export async function createPasskeyAuthOptions(
   const env = getEnv();
   return generateAuthenticationOptions({
     rpID: env.rpId,
-    userVerification: 'preferred',
+    userVerification: 'required',
     allowCredentials: passkeys.map((pk) => ({
       id: pk.credentialId,
       transports: pk.transports as AuthenticatorTransport[],
@@ -94,7 +94,7 @@ export async function verifyPasskeyAuth(
     expectedChallenge,
     expectedOrigin: env.rpOrigin,
     expectedRPID: env.rpId,
-    requireUserVerification: false,
+    requireUserVerification: true,
     credential: {
       id: credential.credentialId,
       publicKey: Buffer.from(credential.publicKey, 'base64url'),

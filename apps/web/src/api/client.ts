@@ -22,7 +22,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  if (path.startsWith('/api/admin/auth/') && activeAdminEntry && !headers.has('X-Admin-Entry')) {
+  if (path.startsWith('/api/admin/') && activeAdminEntry && !headers.has('X-Admin-Entry')) {
     headers.set('X-Admin-Entry', activeAdminEntry);
   }
 

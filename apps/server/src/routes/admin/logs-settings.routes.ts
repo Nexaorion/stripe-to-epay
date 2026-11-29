@@ -10,6 +10,7 @@ import {
   stripeWebhookEvents,
 } from '../../db/schema.js';
 import { generateTradeNo } from '../../lib/crypto.js';
+import { buildTestNotifySinkToken } from '../../lib/url-security.js';
 import {
   getClientIp,
   recordAdminAudit,
@@ -113,6 +114,7 @@ adminMiscRoutes.post('/simulate-order', async (c) => {
 
   const site = await getSiteSettings();
   const outTradeNo = generateTradeNo('TEST');
+  const sinkToken = buildTestNotifySinkToken(outTradeNo);
   const order = await createOrReuseOrder({
     merchant,
     protocol: parsed.data.protocol,
@@ -120,9 +122,10 @@ adminMiscRoutes.post('/simulate-order', async (c) => {
     name: parsed.data.name,
     money: parsed.data.money,
     epayType: parsed.data.type,
-    notifyUrl: `${site.publicUrl}/api/test-notify-sink`,
+    notifyUrl: `${site.publicUrl}/api/test-notify-sink?sink_token=${encodeURIComponent(sinkToken)}`,
     returnUrl: `${site.publicUrl}${site.adminPath}/orders`,
     clientIp: getClientIp(c),
+    skipCallbackUrlDomainCheck: true,
   });
 
   await recordAdminAudit(c, 'order.simulate', 'order', order.id);

@@ -6,6 +6,7 @@ import { getDb } from '../../db/index.js';
 import { adminPasskeys, adminSessions } from '../../db/schema.js';
 import { getEnv } from '../../env.js';
 import { randomToken, sha256Hex } from '../../lib/crypto.js';
+import { toPublicErrorMessage } from '../../lib/errors.js';
 import { generateTotpQrDataUrl, verifyTotpCode } from '../../lib/totp.js';
 import {
   consumeChallenge,
@@ -167,7 +168,7 @@ export function createAdminAuthRoutes(
       await recordAdminAudit(c, 'auth.passkey_login', 'passkey', passkey.id);
       return c.json({ ok: true });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : 'Passkey 校验失败' }, 401);
+      return c.json({ error: toPublicErrorMessage(err, 'Passkey 校验失败', 'admin-auth:passkey-login') }, 401);
     }
   });
 
@@ -193,9 +194,28 @@ export function createAdminAuthRoutes(
     return c.json({ ok: true });
   });
 
-  routes.get('/totp/qr', requireAdminAuth, async (c) => {
+  routes.post('/totp/qr', requireAdminAuth, async (c) => {
+    const ip = getClientIp(c);
+    if (!checkAuthRateLimit(`totp-qr:${ip}`, 10)) {
+      return c.json({ error: '尝试次数过多，请 5 分钟后再试' }, 429);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as { code?: string };
+    if (!body.code) {
+      return c.json({ error: '请输入当前 6 位动态验证码以确认身份' }, 400);
+    }
+
+    const valid = verifyTotpCode(getEnv().adminOtpSecret, body.code);
+    if (!valid) {
+      await recordAdminAudit(c, 'auth.totp_qr_failed', 'auth');
+      return c.json({ error: '验证码无效或已过期' }, 401);
+    }
+
+    resetAuthRateLimit(`totp-qr:${ip}`);
     const site = await loadSiteSettings();
     const data = await generateTotpQrDataUrl(getEnv().adminOtpSecret, site.siteName);
+    await recordAdminAudit(c, 'auth.totp_qr_viewed', 'auth');
+    c.header('Cache-Control', 'no-store');
     return c.json(data);
   });
 
@@ -267,7 +287,7 @@ export function createAdminAuthRoutes(
         createdAt: created!.createdAt.toISOString(),
       });
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : '注册 Passkey 失败' }, 400);
+      return c.json({ error: toPublicErrorMessage(err, '注册 Passkey 失败', 'admin-auth:passkey-register') }, 400);
     }
   });
 

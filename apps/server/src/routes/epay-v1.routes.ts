@@ -3,11 +3,36 @@ import { Hono, type Context } from 'hono';
 import { formatMoneyFixed, fromMinorUnits } from '@stripe-to-epay/shared';
 import { getDb } from '../db/index.js';
 import { merchants, orders } from '../db/schema.js';
+import { timingSafeStringEqual } from '../lib/crypto.js';
 import { verifyEpayMd5 } from '../lib/epay-sign.js';
+import { toPublicErrorMessage } from '../lib/errors.js';
+import { FixedWindowRateLimiter } from '../lib/rate-limit.js';
 import { getClientIp } from '../middleware/admin-auth.js';
 import { createOrReuseOrder } from '../services/order.service.js';
 import { createOrderRefund } from '../services/refund.service.js';
 import { getSiteSettings } from '../services/settings.service.js';
+
+const apiPhpRateLimiter = new FixedWindowRateLimiter();
+const apiPhpAuthFailureLimiter = new FixedWindowRateLimiter();
+
+async function readBodyParams(c: Context): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  if (c.req.method === 'POST') {
+    const ct = c.req.header('content-type') ?? '';
+    if (ct.includes('application/json')) {
+      const json = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(json)) {
+        if (v !== undefined && v !== null) out[k] = String(v);
+      }
+    } else {
+      const form = await c.req.parseBody().catch(() => ({}));
+      for (const [k, v] of Object.entries(form)) {
+        if (typeof v === 'string') out[k] = v;
+      }
+    }
+  }
+  return out;
+}
 
 async function readFlexibleParams(c: Context): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
@@ -125,7 +150,7 @@ async function handleSubmit(c: Context) {
     const site = await getSiteSettings();
     return c.redirect(`${site.publicUrl}/pay/${order.tradeNo}`, 302);
   } catch (err) {
-    return c.html(renderHtmlError(err instanceof Error ? err.message : '下单失败'), 400);
+    return c.html(renderHtmlError(toPublicErrorMessage(err, '下单失败', 'epay-v1:submit')), 400);
   }
 }
 
@@ -198,23 +223,51 @@ epayV1Routes.post('/mapi.php', async (c) => {
       url: payurl,
     });
   } catch (err) {
-    return c.json({ code: -1, msg: err instanceof Error ? err.message : '下单失败' }, 400);
+    return c.json({ code: -1, msg: toPublicErrorMessage(err, '下单失败', 'epay-v1:mapi') }, 400);
   }
 });
 
 async function handleApiPhp(c: Context) {
-  const params = await readFlexibleParams(c);
-  const { act, pid, key } = params;
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+
+  const reqUrl = new URL(c.req.url);
+  if (reqUrl.searchParams.has('key')) {
+    return c.json({ code: -1, msg: '禁止在 URL 参数中传递商户密钥，请通过 POST 请求体发送' }, 400);
+  }
+
+  const ip = getClientIp(c) || 'unknown';
+  if (!apiPhpRateLimiter.check(`ip:${ip}`, 60, 60_000)) {
+    return c.json({ code: -1, msg: '请求过于频繁，请稍后再试' }, 429);
+  }
+
+  const bodyParams = await readBodyParams(c);
+  const act = bodyParams.act || reqUrl.searchParams.get('act') || '';
+  const pid = bodyParams.pid || reqUrl.searchParams.get('pid') || '';
+  const key = bodyParams.key || '';
 
   if (!act || !pid || !key) {
     return c.json({ code: -1, msg: '缺少必填参数 (act/pid/key)' }, 400);
   }
 
-  const { merchant, error } = await resolveV1Merchant(pid);
-  if (!merchant) return c.json({ code: -1, msg: error }, 403);
-  if (merchant.md5Key !== key) {
-    return c.json({ code: -1, msg: '商户密钥错误' }, 403);
+  if (
+    apiPhpAuthFailureLimiter.isBlocked(`fail:ip:${ip}`, 10) ||
+    apiPhpAuthFailureLimiter.isBlocked(`fail:pid:${pid}`, 10)
+  ) {
+    return c.json({ code: -1, msg: '密钥错误次数过多，请 5 分钟后再试' }, 429);
   }
+
+  const { merchant, error } = await resolveV1Merchant(pid);
+  if (!merchant || !timingSafeStringEqual(merchant.md5Key, key)) {
+    apiPhpAuthFailureLimiter.check(`fail:ip:${ip}`, 10, 5 * 60_000);
+    apiPhpAuthFailureLimiter.check(`fail:pid:${pid}`, 10, 5 * 60_000);
+    return c.json({ code: -1, msg: merchant ? '商户密钥错误' : error }, 403);
+  }
+
+  apiPhpAuthFailureLimiter.reset(`fail:ip:${ip}`);
+  apiPhpAuthFailureLimiter.reset(`fail:pid:${pid}`);
+
+  const params = { ...Object.fromEntries(reqUrl.searchParams.entries()), ...bodyParams };
 
   const db = getDb();
 
@@ -303,6 +356,8 @@ async function handleApiPhp(c: Context) {
       const refund = await createOrderRefund({
         orderId: order.id,
         amountMajor: Number.isFinite(amountMajor) && (amountMajor ?? 0) > 0 ? amountMajor : undefined,
+        amountCurrency: 'original',
+        outRefundNo: params.out_refund_no || params.refund_no || undefined,
         includeFee: false,
       });
       return c.json({
@@ -311,15 +366,23 @@ async function handleApiPhp(c: Context) {
         trade_no: order.tradeNo,
         out_trade_no: order.outTradeNo,
         refund_no: refund.refundNo,
-        refund_money: formatMoneyFixed(fromMinorUnits(refund.amountMinor, refund.currency), refund.currency),
+        refund_money: formatMoneyFixed(
+          fromMinorUnits(refund.originalAmountMinor, refund.originalCurrency),
+          refund.originalCurrency,
+        ),
+        settlement_refund_money: formatMoneyFixed(fromMinorUnits(refund.amountMinor, refund.currency), refund.currency),
+        settlement_currency: refund.currency.toUpperCase(),
       });
     } catch (err) {
-      return c.json({ code: -1, msg: err instanceof Error ? err.message : '退款失败' }, 400);
+      return c.json({ code: -1, msg: toPublicErrorMessage(err, '退款失败', 'epay-v1:refund') }, 400);
     }
   }
 
   return c.json({ code: -1, msg: `不支持的 act 操作: ${act}` }, 400);
 }
 
-epayV1Routes.get('/api.php', handleApiPhp);
+epayV1Routes.get('/api.php', (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ code: -1, msg: '请使用 POST 请求并在请求体中传递商户密钥' }, 405);
+});
 epayV1Routes.post('/api.php', handleApiPhp);

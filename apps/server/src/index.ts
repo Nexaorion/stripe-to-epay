@@ -38,6 +38,11 @@ function loadDotEnvIfPresent() {
 async function main() {
   loadDotEnvIfPresent();
   const env = getEnv();
+  if (env.usingFallbackEncryptionKey) {
+    console.warn(
+      '[SECURITY WARNING] APP_ENCRYPTION_KEY is not set; using key derived from ADMIN_OTP_SECRET. Set a dedicated 32-byte hex APP_ENCRYPTION_KEY to enable safe TOTP rotation.',
+    );
+  }
 
   await ensureDatabaseReady();
   await seedInitialData();

@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS refunds (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS refunds_refund_no_uidx ON refunds (refund_no);
+CREATE UNIQUE INDEX IF NOT EXISTS refunds_order_out_refund_no_uidx ON refunds (order_id, out_refund_no) WHERE out_refund_no IS NOT NULL;
 CREATE INDEX IF NOT EXISTS refunds_order_idx ON refunds (order_id);
 
 CREATE TABLE IF NOT EXISTS fee_rules (

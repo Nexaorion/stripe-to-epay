@@ -16,6 +16,7 @@ import { Hono } from 'hono';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp, injectSiteBrandingHtml } from './app.js';
 import { decryptSecret, encryptSecret, sha256Hex } from './lib/crypto.js';
+import { buildTestNotifySinkToken } from './lib/url-security.js';
 import {
   checkAuthRateLimit,
   checkEntryProbeRateLimit,
@@ -29,8 +30,8 @@ import { buildPublicSiteBranding, parseIconDataUrl } from './services/settings.s
 describe('app routes and crypto', () => {
   const app = createApp();
 
-  it('serves /healthz with Stripe-compatible CSP header including Radar & hCaptcha origins', async () => {
-    const res = await app.request('/healthz');
+  it('serves /healthz with hardened CSP and security headers without script unsafe-inline', async () => {
+    const res = await app.request('https://pay.example.com/healthz');
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean };
     expect(body.ok).toBe(true);
@@ -40,6 +41,65 @@ describe('app routes and crypto', () => {
     expect(csp).toContain('https://*.js.stripe.com');
     expect(csp).toContain('https://hcaptcha.com');
     expect(csp).toContain('https://*.hcaptcha.com');
+    expect(csp).toContain("frame-ancestors 'none'");
+    const scriptSrc = csp.split(';').find((d) => d.trim().startsWith('script-src')) ?? '';
+    expect(scriptSrc).not.toContain('unsafe-inline');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('strict-transport-security')).toContain('max-age=');
+  });
+
+  it('enforces per-route request body size limits', async () => {
+    const oversizedMapi = await app.request('/mapi.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pid: '1001', pad: 'x'.repeat(70 * 1024) }),
+    });
+    expect(oversizedMapi.status).toBe(413);
+
+    const oversizedWebhook = await app.request('/api/webhooks/stripe', {
+      method: 'POST',
+      headers: { 'stripe-signature': 't=1,v1=abc' },
+      body: 'x'.repeat(2 * 1024 * 1024 + 128),
+    });
+    expect(oversizedWebhook.status).toBe(413);
+  });
+
+  it('rejects GET /api.php and key passed in URL query string', async () => {
+    const getRes = await app.request('/api.php?act=query&pid=1001&key=secret');
+    expect(getRes.status).toBe(405);
+
+    const queryKeyRes = await app.request('/api.php?key=secret', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'act=query&pid=1001',
+    });
+    expect(queryKeyRes.status).toBe(400);
+  });
+
+  it('protects /api/test-notify-sink behind an HMAC token', async () => {
+    const prevOtp = process.env.ADMIN_OTP_SECRET;
+    const prevDb = process.env.DATABASE_URL;
+    process.env.ADMIN_OTP_SECRET = 'KZXW6YTBOI6W23TPNVSXG43PNU2DKZ3J';
+    process.env.DATABASE_URL = 'postgresql://u:p@localhost:5432/epay';
+    try {
+      const missingRes = await app.request('/api/test-notify-sink?out_trade_no=TEST123');
+      expect(missingRes.status).toBe(404);
+
+      const badRes = await app.request('/api/test-notify-sink?out_trade_no=TEST123&sink_token=deadbeef');
+      expect(badRes.status).toBe(404);
+
+      const validToken = buildTestNotifySinkToken('TEST123');
+      const okRes = await app.request(
+        `/api/test-notify-sink?out_trade_no=TEST123&sink_token=${encodeURIComponent(validToken)}`,
+      );
+      expect(okRes.status).toBe(200);
+      expect(await okRes.text()).toBe('success');
+    } finally {
+      if (prevOtp === undefined) delete process.env.ADMIN_OTP_SECRET;
+      else process.env.ADMIN_OTP_SECRET = prevOtp;
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDb;
+    }
   });
 
   it('rejects unauthenticated admin API calls', async () => {

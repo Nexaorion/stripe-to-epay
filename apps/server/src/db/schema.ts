@@ -1,4 +1,5 @@
 import type { OrderRadarSnapshot } from '@stripe-to-epay/shared';
+import { sql } from 'drizzle-orm';
 import {
   boolean,
   index,
@@ -114,6 +115,9 @@ export const refunds = pgTable(
   },
   (table) => [
     uniqueIndex('refunds_refund_no_uidx').on(table.refundNo),
+    uniqueIndex('refunds_order_out_refund_no_uidx')
+      .on(table.orderId, table.outRefundNo)
+      .where(sql`${table.outRefundNo} IS NOT NULL`),
     index('refunds_order_idx').on(table.orderId),
   ],
 );

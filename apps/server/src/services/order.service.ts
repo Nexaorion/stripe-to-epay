@@ -14,8 +14,10 @@ import {
 import { getDb } from '../db/index.js';
 import { feeRules, merchants, orders, paymentChannelMappings } from '../db/schema.js';
 import { decryptSecret, encryptSecret, generateTradeNo, randomLetters } from '../lib/crypto.js';
+import { PublicError } from '../lib/errors.js';
 import { resolveExchangeRate } from '../lib/exchange-rate.js';
 import { getActiveStripeContext } from '../lib/stripe-client.js';
+import { validateMerchantCallbackUrl } from '../lib/url-security.js';
 import { dispatchMerchantNotify } from './notify.service.js';
 import { getSiteSettings, getStripeSettings } from './settings.service.js';
 
@@ -201,7 +203,18 @@ export async function createOrReuseOrder(params: {
   customerEmail?: string;
   param?: string;
   clientIp?: string;
+  skipCallbackUrlDomainCheck?: boolean;
 }) {
+  const safeNotifyUrl = validateMerchantCallbackUrl(params.notifyUrl, 'notify_url', {
+    allowedDomains: params.merchant.allowedDomains,
+    isInternalTestSink: params.skipCallbackUrlDomainCheck,
+  });
+  const safeReturnUrl = validateMerchantCallbackUrl(params.returnUrl, 'return_url', {
+    allowEmpty: true,
+    allowedDomains: params.merchant.allowedDomains,
+    isInternalTestSink: params.skipCallbackUrlDomainCheck,
+  });
+
   const db = getDb();
   const normalizedEmail = normalizeOptionalEmail(params.customerEmail);
   const [existing] = await db
@@ -211,7 +224,7 @@ export async function createOrReuseOrder(params: {
 
   if (existing) {
     if (existing.status === 'paid') {
-      throw new Error('该商户订单号已支付，请勿重复下单');
+      throw new PublicError('该商户订单号已支付，请勿重复下单');
     }
     if (existing.status === 'pending' && existing.expiresAt > new Date()) {
       let current = existing;
@@ -289,8 +302,8 @@ export async function createOrReuseOrder(params: {
         name: params.name,
         customerEmail: normalizedEmail,
         param: params.param ?? '',
-        notifyUrl: params.notifyUrl,
-        returnUrl: params.returnUrl,
+        notifyUrl: safeNotifyUrl,
+        returnUrl: safeReturnUrl,
         clientIp: params.clientIp ?? '',
         originalAmountMinor,
         originalCurrency: inputCurrency,
@@ -324,8 +337,8 @@ export async function createOrReuseOrder(params: {
       name: params.name,
       customerEmail: normalizedEmail,
       param: params.param ?? '',
-      notifyUrl: params.notifyUrl,
-      returnUrl: params.returnUrl,
+      notifyUrl: safeNotifyUrl,
+      returnUrl: safeReturnUrl,
       clientIp: params.clientIp ?? '',
       originalAmountMinor,
       originalCurrency: inputCurrency,
@@ -350,17 +363,43 @@ export async function ensureStripeCheckoutSession(
 ) {
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
-  if (!order) throw new Error('订单不存在');
-  if (order.status !== 'pending') throw new Error('当前订单状态不可支付');
+  if (!order) throw new PublicError('订单不存在', 404);
+  if (order.status !== 'pending') throw new PublicError('当前订单状态不可支付');
   if (order.expiresAt <= new Date()) {
     await db.update(orders).set({ status: 'expired', updatedAt: new Date() }).where(eq(orders.id, order.id));
-    throw new Error('订单已超时关闭');
+    throw new PublicError('订单已超时关闭');
   }
 
   const { stripe, settings, creds } = await getActiveStripeContext();
   const siteSettings = await getSiteSettings();
-  const nextMethodKey =
-    options?.selectedMethodKey !== undefined ? options.selectedMethodKey : order.selectedMethodKey;
+  const channelRows = await db.select().from(paymentChannelMappings);
+
+  const lockedChannel = order.epayType
+    ? channelRows.find((c) => c.enabled && c.epayType.toLowerCase() === order.epayType.toLowerCase())
+    : undefined;
+
+  let nextMethodKey: string | null = order.selectedMethodKey;
+  if (options?.selectedMethodKey !== undefined) {
+    const requestedKey = options.selectedMethodKey;
+    if (requestedKey === '') {
+      throw new PublicError('不支持或已禁用的支付方式');
+    }
+    if (lockedChannel && requestedKey !== lockedChannel.stripePaymentMethodKey) {
+      throw new PublicError('当前订单已指定支付方式，无法切换');
+    }
+    if (requestedKey !== null) {
+      const allowedChannel = channelRows.find(
+        (c) =>
+          c.enabled &&
+          c.stripePaymentMethodKey === requestedKey &&
+          !settings.excludedPaymentMethodTypes.includes(c.stripePaymentMethodKey),
+      );
+      if (!allowedChannel) {
+        throw new PublicError('不支持或已禁用的支付方式');
+      }
+    }
+    nextMethodKey = requestedKey;
+  }
 
   const rules = await loadFeeRules();
   const convertedMajor = fromMinorUnits(order.convertedAmountMinor, order.settlementCurrency);
@@ -376,7 +415,6 @@ export async function ensureStripeCheckoutSession(
     feeResult.buyerFeeMinor !== order.buyerFeeMinor ||
     feeResult.merchantFeeMinor !== order.merchantFeeMinor;
 
-  const channelRows = await db.select().from(paymentChannelMappings);
   const prevChannel = channelRows.find((c) => c.stripePaymentMethodKey === order.selectedMethodKey);
   const nextChannel = nextMethodKey
     ? channelRows.find((c) => c.enabled && c.stripePaymentMethodKey === nextMethodKey)
@@ -586,10 +624,19 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
   let paymentMethodType: string | null = null;
   let radarData: ReturnType<typeof extractRadarSnapshotFromCharge> | null = null;
   let holdNotifyOnRadarReview = false;
+  let adaptivePricingEnabled = false;
 
   try {
-    const { stripe, settings } = await getActiveStripeContext();
+    const { stripe, settings, creds } = await getActiveStripeContext();
     holdNotifyOnRadarReview = Boolean(settings.holdNotifyOnRadarReview);
+    adaptivePricingEnabled = Boolean(settings.adaptivePricingEnabled);
+
+    if (typeof session.livemode === 'boolean' && session.livemode !== (creds.mode === 'live')) {
+      console.error(
+        `[stripe-verify] livemode mismatch for order ${order.tradeNo}: session.livemode=${session.livemode}, mode=${creds.mode}`,
+      );
+      return false;
+    }
 
     if (piId) {
       let pi: Stripe.PaymentIntent | null = null;
@@ -614,16 +661,74 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
     // Non-fatal; fallback to selectedMethodKey and existing order state.
   }
 
-  const adaptiveCurrency = session.currency && session.currency.toLowerCase() !== order.settlementCurrency
-    ? session.currency.toLowerCase()
-    : null;
+  const sessionCurrency = session.currency?.toLowerCase() ?? null;
+  const settlementCurrency = order.settlementCurrency.toLowerCase();
+  if (sessionCurrency && sessionCurrency === settlementCurrency) {
+    if (session.amount_total != null && session.amount_total < order.payableAmountMinor) {
+      console.error(
+        `[stripe-verify] underpayment rejected for order ${order.tradeNo}: amount_total=${session.amount_total}, expected>=${order.payableAmountMinor}`,
+      );
+      return false;
+    }
+  } else if (sessionCurrency && sessionCurrency !== settlementCurrency) {
+    if (!adaptivePricingEnabled && !session.currency_conversion) {
+      console.error(
+        `[stripe-verify] currency mismatch rejected for order ${order.tradeNo}: session.currency=${sessionCurrency}, expected=${settlementCurrency}`,
+      );
+      return false;
+    }
+    if (session.amount_total != null && session.amount_total <= 0) {
+      console.error(`[stripe-verify] non-positive adaptive amount_total for order ${order.tradeNo}`);
+      return false;
+    }
+    if (
+      session.currency_conversion?.amount_total != null &&
+      session.currency_conversion.amount_total < order.payableAmountMinor
+    ) {
+      console.error(
+        `[stripe-verify] adaptive conversion underpayment rejected for order ${order.tradeNo}: converted=${session.currency_conversion.amount_total}, expected>=${order.payableAmountMinor}`,
+      );
+      return false;
+    }
+  }
+
+  let nextFeeSnapshot = order.feeRuleSnapshot ?? {};
+  if (paymentMethodType) {
+    try {
+      const rules = await loadFeeRules();
+      const expectedFee = calculateFees({
+        amount: fromMinorUnits(order.convertedAmountMinor, order.settlementCurrency),
+        currency: order.settlementCurrency,
+        merchantId: order.merchantId,
+        paymentMethod: paymentMethodType,
+        rules,
+      });
+      if (expectedFee.buyerFeeMinor > order.buyerFeeMinor) {
+        console.warn(
+          `[fee-audit] order ${order.tradeNo} actual payment_method=${paymentMethodType} expected buyerFee=${expectedFee.buyerFeeMinor} > charged=${order.buyerFeeMinor}`,
+        );
+        nextFeeSnapshot = {
+          ...nextFeeSnapshot,
+          feeMismatch: {
+            actualPaymentMethod: paymentMethodType,
+            expectedBuyerFeeMinor: expectedFee.buyerFeeMinor,
+            chargedBuyerFeeMinor: order.buyerFeeMinor,
+          },
+        };
+      }
+    } catch {
+      // Non-fatal in case fee rule lookup fails during settlement
+    }
+  }
+
+  const adaptiveCurrency = sessionCurrency && sessionCurrency !== settlementCurrency ? sessionCurrency : null;
   const adaptiveAmountMinor = adaptiveCurrency && session.amount_total != null ? session.amount_total : null;
 
   const isUnderOpenReview =
     radarData?.radarReviewStatus === 'open' || radarData?.radarSnapshot.outcome?.type === 'manual_review';
   const shouldHoldNotify = holdNotifyOnRadarReview && isUnderOpenReview;
 
-  await db
+  const transitioned = await db
     .update(orders)
     .set({
       status: 'paid',
@@ -632,6 +737,7 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
       stripePaymentMethodType: paymentMethodType ?? order.selectedMethodKey ?? 'card',
       adaptiveCurrency,
       adaptiveAmountMinor,
+      feeRuleSnapshot: nextFeeSnapshot,
       ...(radarData
         ? {
             radarRiskLevel: radarData.radarRiskLevel,
@@ -644,7 +750,12 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
       nextNotifyAt: shouldHoldNotify ? null : new Date(),
       updatedAt: new Date(),
     })
-    .where(eq(orders.id, order.id));
+    .where(and(eq(orders.id, order.id), eq(orders.status, 'pending')))
+    .returning({ id: orders.id });
+
+  if (transitioned.length === 0) {
+    return false;
+  }
 
   if (!shouldHoldNotify) {
     void dispatchMerchantNotify(order.id).catch((err) => {
@@ -658,7 +769,7 @@ export async function markOrderPaidFromStripeSession(session: Stripe.Checkout.Se
 export async function syncOrderWithStripe(orderId: string) {
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
-  if (!order) throw new Error('订单不存在');
+  if (!order) throw new PublicError('订单不存在', 404);
   if (!order.stripeSessionId) return order;
 
   const { stripe } = await getActiveStripeContext();

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { formatMinorMoney } from '@stripe-to-epay/shared';
+import { formatMinorMoney, parseSafeHttpUrl } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
 
 interface StatusRes {
@@ -21,6 +21,7 @@ interface StatusRes {
 const route = useRoute();
 const tradeNo = computed(() => String(route.params.tradeNo || ''));
 const info = ref<StatusRes | null>(null);
+const safeMerchantReturnUrl = computed(() => parseSafeHttpUrl(info.value?.merchantReturnUrl));
 const errorMsg = ref('');
 const redirectCountdown = ref(3);
 
@@ -35,13 +36,17 @@ function stopPolling() {
   }
 }
 
-function startRedirect(url: string) {
-  if (redirectTimer) return;
+function startRedirect(rawUrl: string) {
+  const safeUrl = parseSafeHttpUrl(rawUrl);
+  if (!safeUrl || redirectTimer) return;
   redirectTimer = setInterval(() => {
     redirectCountdown.value -= 1;
     if (redirectCountdown.value <= 0) {
       if (redirectTimer) clearInterval(redirectTimer);
-      window.location.href = url;
+      const target = parseSafeHttpUrl(safeUrl);
+      if (target) {
+        window.location.href = target;
+      }
     }
   }, 1000);
 }
@@ -54,8 +59,9 @@ async function poll() {
     info.value = res;
     if (res.status === 'paid') {
       stopPolling();
-      if (!res.radarReviewHeld && res.merchantReturnUrl) {
-        startRedirect(res.merchantReturnUrl);
+      const safeUrl = parseSafeHttpUrl(res.merchantReturnUrl);
+      if (!res.radarReviewHeld && safeUrl) {
+        startRedirect(safeUrl);
       }
     } else if (res.status === 'failed' || res.status === 'expired' || attempts >= 20) {
       stopPolling();
@@ -121,8 +127,9 @@ onUnmounted(() => {
           <div class="font-mono break-all">订单号：{{ info.outTradeNo }}</div>
         </div>
         <a
-          v-if="info.merchantReturnUrl"
-          :href="info.merchantReturnUrl"
+          v-if="safeMerchantReturnUrl"
+          :href="safeMerchantReturnUrl"
+          rel="noopener noreferrer"
           class="btn-primary w-full no-underline"
         >
           立即返回商户 ({{ redirectCountdown }}s)

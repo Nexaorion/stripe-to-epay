@@ -10,7 +10,8 @@ interface MerchantItem {
   id: string;
   pid: string;
   name: string;
-  md5Key: string;
+  md5Key?: string;
+  md5KeyMasked: string;
   rsaPublicKey: string;
   platformPublicKey: string;
   status: 'active' | 'disabled';
@@ -26,6 +27,8 @@ const loading = ref(true);
 const dialogOpen = ref(false);
 const keyDialogOpen = ref(false);
 const activeMerchant = ref<MerchantItem | null>(null);
+const revealedMd5Key = ref('');
+const revealingMd5 = ref(false);
 const editingId = ref<string | null>(null);
 const saving = ref(false);
 
@@ -83,7 +86,7 @@ function openEdit(m: MerchantItem) {
     name: m.name,
     status: m.status,
     epayVersion: m.epayVersion,
-    md5Key: m.md5Key,
+    md5Key: '',
     rsaPublicKey: m.rsaPublicKey,
     allowedDomains: m.allowedDomains,
     remark: m.remark,
@@ -93,7 +96,35 @@ function openEdit(m: MerchantItem) {
 
 function openKeys(m: MerchantItem) {
   activeMerchant.value = m;
+  revealedMd5Key.value = m.md5Key ?? '';
   keyDialogOpen.value = true;
+}
+
+async function revealMd5Key(m: MerchantItem): Promise<string | null> {
+  if (revealingMd5.value) return null;
+  revealingMd5.value = true;
+  try {
+    const res = await api.post<{ md5Key: string }>(`/api/admin/merchants/${m.id}/reveal-md5`);
+    if (activeMerchant.value?.id === m.id) {
+      revealedMd5Key.value = res.md5Key;
+    }
+    return res.md5Key;
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '查看密钥失败');
+    return null;
+  } finally {
+    revealingMd5.value = false;
+  }
+}
+
+async function copyMerchantMd5(m: MerchantItem) {
+  const key =
+    (activeMerchant.value?.id === m.id && revealedMd5Key.value) ||
+    m.md5Key ||
+    (await revealMd5Key(m));
+  if (key) {
+    await copyText(key, ' MD5 密钥');
+  }
 }
 
 async function save() {
@@ -129,6 +160,9 @@ async function resetKey(m: MerchantItem, kind: 'md5' | 'rsa') {
   try {
     const updated = await api.post<MerchantItem>(`/api/admin/merchants/${m.id}/reset-${kind}`);
     activeMerchant.value = updated;
+    if (kind === 'md5' && updated.md5Key) {
+      revealedMd5Key.value = updated.md5Key;
+    }
     toast.success(kind === 'md5' ? 'MD5 密钥已重置' : '平台 RSA2 密钥已重置');
     await load();
   } catch (err) {
@@ -194,9 +228,9 @@ onMounted(load);
             <button
               type="button"
               class="font-mono text-xs text-zinc-600 dark:text-zinc-300 hover:underline bg-transparent border-0 p-0 cursor-pointer truncate"
-              @click="copyText(m.md5Key, ' MD5 密钥')"
+              @click="copyMerchantMd5(m)"
             >
-              {{ m.md5Key.slice(0, 8) }}••••{{ m.md5Key.slice(-4) }}
+              {{ m.md5KeyMasked }}
             </button>
           </div>
 
@@ -239,9 +273,9 @@ onMounted(load);
                 <button
                   type="button"
                   class="font-mono text-xs text-zinc-600 dark:text-zinc-300 hover:underline bg-transparent border-0 p-0 cursor-pointer"
-                  @click="copyText(m.md5Key, ' MD5 密钥')"
+                  @click="copyMerchantMd5(m)"
                 >
-                  {{ m.md5Key.slice(0, 8) }}••••{{ m.md5Key.slice(-4) }}
+                  {{ m.md5KeyMasked }}
                 </button>
               </td>
               <td class="px-4 py-3 whitespace-nowrap">
@@ -298,8 +332,29 @@ onMounted(load);
         </div>
 
         <div>
-          <FieldLabel label="MD5 密钥" tip="留空将自动生成 32 位随机密钥，用于 V1 易支付签名。" />
-          <input v-model="form.md5Key" type="text" placeholder="留空自动生成" class="input-base font-mono" />
+          <FieldLabel
+            label="MD5 密钥"
+            :tip="editingId ? '留空保持原有密钥不变；如需修改，长度需不少于 32 位。' : '留空将自动生成 32 位随机密钥，自定义需不少于 32 位。'"
+          />
+          <input
+            v-model="form.md5Key"
+            type="text"
+            :placeholder="editingId ? '留空保持不变（修改需 ≥ 32 位）' : '留空自动生成'"
+            class="input-base font-mono"
+          />
+        </div>
+
+        <div>
+          <FieldLabel
+            label="回调域名白名单（可选）"
+            tip="多个域名用逗号分隔，支持通配子域（如 shop.example.com, *.example.com）。留空不限制域名，仍自动拦截内网与私有地址。"
+          />
+          <input
+            v-model="form.allowedDomains"
+            type="text"
+            placeholder="shop.example.com, *.example.com"
+            class="input-base font-mono text-xs"
+          />
         </div>
 
         <div>
@@ -342,8 +397,28 @@ onMounted(load);
           <div class="min-w-0">
             <FieldLabel label="V1 MD5 密钥" />
             <div class="flex gap-1.5">
-              <input readonly :value="activeMerchant.md5Key" class="input-base flex-1 min-w-0 font-mono text-xs" />
-              <button type="button" class="btn-secondary px-2.5 shrink-0" aria-label="复制 MD5 密钥" @click="copyText(activeMerchant.md5Key, ' MD5 密钥')">
+              <input
+                readonly
+                :value="revealedMd5Key || activeMerchant.md5KeyMasked"
+                class="input-base flex-1 min-w-0 font-mono text-xs"
+              />
+              <button
+                v-if="!revealedMd5Key"
+                type="button"
+                class="btn-secondary px-2.5 shrink-0"
+                title="查看完整密钥"
+                aria-label="查看 MD5 密钥"
+                :disabled="revealingMd5"
+                @click="revealMd5Key(activeMerchant)"
+              >
+                <span class="i-lucide-eye text-3.5" />
+              </button>
+              <button
+                type="button"
+                class="btn-secondary px-2.5 shrink-0"
+                aria-label="复制 MD5 密钥"
+                @click="copyMerchantMd5(activeMerchant)"
+              >
                 <span class="i-lucide-copy text-3.5" />
               </button>
               <button type="button" class="btn-secondary px-2.5 shrink-0" title="重置密钥" aria-label="重置密钥" @click="resetKey(activeMerchant, 'md5')">
@@ -388,7 +463,7 @@ onMounted(load);
         <div class="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-950 border border-zinc-200/70 dark:border-zinc-800 space-y-1 text-xs font-mono text-zinc-600 dark:text-zinc-300 break-all">
           <div>V1 跳转支付：/submit.php</div>
           <div>V1 API 下单：/mapi.php</div>
-          <div>V1 查单/退款：/api.php?act=order|orders|query|refund</div>
+          <div>V1 查单/退款：POST /api.php (请求体传递 pid/key/act)</div>
           <div>V2 统一接口：/api/pay/create · /api/pay/query · /api/pay/refund</div>
         </div>
       </div>

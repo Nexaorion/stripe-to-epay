@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { channelMappingWriteSchema, stripeSettingsSchema } from '@stripe-to-epay/shared';
 import { getDb } from '../../db/index.js';
 import { paymentChannelMappings } from '../../db/schema.js';
+import { toPublicErrorMessage } from '../../lib/errors.js';
 import { resolveExchangeRate } from '../../lib/exchange-rate.js';
 import { listStripePaymentMethodConfigs, testStripeConnection } from '../../lib/stripe-client.js';
 import {
@@ -44,7 +45,7 @@ adminStripeRoutes.post('/test-connection', async (c) => {
     const info = await testStripeConnection();
     return c.json(info);
   } catch (err) {
-    return c.json({ ok: false, error: err instanceof Error ? err.message : '连接测试失败' }, 400);
+    return c.json({ ok: false, error: toPublicErrorMessage(err, '连接测试失败', 'admin-stripe:test') }, 400);
   }
 });
 
@@ -53,7 +54,7 @@ adminStripeRoutes.get('/pmcs', async (c) => {
     const list = await listStripePaymentMethodConfigs();
     return c.json(list);
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '拉取支付方式配置失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '拉取支付方式配置失败', 'admin-stripe:pmcs') }, 400);
   }
 });
 

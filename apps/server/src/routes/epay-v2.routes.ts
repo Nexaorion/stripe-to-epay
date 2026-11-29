@@ -5,6 +5,7 @@ import { getDb } from '../db/index.js';
 import { merchants, orders } from '../db/schema.js';
 import { decryptSecret } from '../lib/crypto.js';
 import { isTimestampFresh, signEpayRsa2, verifyEpayRsa2 } from '../lib/epay-sign.js';
+import { toPublicErrorMessage } from '../lib/errors.js';
 import { getClientIp } from '../middleware/admin-auth.js';
 import { createOrReuseOrder } from '../services/order.service.js';
 import { createOrderRefund } from '../services/refund.service.js';
@@ -112,7 +113,7 @@ epayV2Routes.post('/api/pay/create', async (c) => {
       }),
     );
   } catch (err) {
-    return c.json({ code: -1, msg: err instanceof Error ? err.message : '下单失败' }, 400);
+    return c.json({ code: -1, msg: toPublicErrorMessage(err, '下单失败', 'epay-v2:create') }, 400);
   }
 });
 
@@ -190,6 +191,7 @@ epayV2Routes.post('/api/pay/refund', async (c) => {
     const refund = await createOrderRefund({
       orderId: order.id,
       amountMajor: Number.isFinite(amountMajor) && (amountMajor ?? 0) > 0 ? amountMajor : undefined,
+      amountCurrency: 'original',
       outRefundNo: params.refund_no || params.out_refund_no,
       includeFee: false,
     });
@@ -200,11 +202,16 @@ epayV2Routes.post('/api/pay/refund', async (c) => {
         trade_no: order.tradeNo,
         out_trade_no: order.outTradeNo,
         refund_no: refund.refundNo,
-        refund_money: formatMoneyFixed(fromMinorUnits(refund.amountMinor, refund.currency), refund.currency),
+        refund_money: formatMoneyFixed(
+          fromMinorUnits(refund.originalAmountMinor, refund.originalCurrency),
+          refund.originalCurrency,
+        ),
+        settlement_refund_money: formatMoneyFixed(fromMinorUnits(refund.amountMinor, refund.currency), refund.currency),
+        settlement_currency: refund.currency.toUpperCase(),
       }),
     );
   } catch (err) {
-    return c.json({ code: -1, msg: err instanceof Error ? err.message : '退款失败' }, 400);
+    return c.json({ code: -1, msg: toPublicErrorMessage(err, '退款失败', 'epay-v2:refund') }, 400);
   }
 });
 

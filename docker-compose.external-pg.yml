@@ -2,7 +2,8 @@
 # Configure either DATABASE_URL or split DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD in .env.
 services:
   app:
-    image: ghcr.io/nexaorion/stripe-to-epay:latest
+    # 生产环境建议通过 IMAGE_TAG 指定明确版本 tag（如 v1.2.0）
+    image: ghcr.io/nexaorion/stripe-to-epay:${IMAGE_TAG:-latest}
     # Or build locally from source:
     # build: .
     restart: unless-stopped
@@ -20,7 +21,8 @@ services:
       ROOT_REDIRECT_URL: ${ROOT_REDIRECT_URL:-}
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       ADMIN_OTP_SECRET: ${ADMIN_OTP_SECRET:?Set ADMIN_OTP_SECRET in .env}
-      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set APP_ENCRYPTION_KEY in .env (e.g. openssl rand -hex 32)}
+      APP_ENCRYPTION_KEY_PREVIOUS: ${APP_ENCRYPTION_KEY_PREVIOUS:-}
       RP_ID: ${RP_ID:-}
       RP_ORIGIN: ${RP_ORIGIN:-}
       RP_NAME: ${RP_NAME:-Stripe Epay Gateway}

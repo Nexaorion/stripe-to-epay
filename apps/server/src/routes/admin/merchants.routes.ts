@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { merchantWriteSchema } from '@stripe-to-epay/shared';
 import { getDb } from '../../db/index.js';
 import { merchants } from '../../db/schema.js';
-import { encryptSecret, randomHex } from '../../lib/crypto.js';
+import { encryptSecret, maskSecret, randomHex } from '../../lib/crypto.js';
 import { generateRsaKeyPair } from '../../lib/epay-sign.js';
 import {
   recordAdminAudit,
@@ -14,12 +14,16 @@ import {
 export const adminMerchantRoutes = new Hono<{ Variables: AdminContextVariables }>();
 adminMerchantRoutes.use('*', requireAdminAuth);
 
-function serializeMerchant(m: typeof merchants.$inferSelect) {
+function serializeMerchant(
+  m: typeof merchants.$inferSelect,
+  options?: { includePlainMd5?: boolean },
+) {
   return {
     id: m.id,
     pid: m.pid,
     name: m.name,
-    md5Key: m.md5Key,
+    md5KeyMasked: maskSecret(m.md5Key),
+    ...(options?.includePlainMd5 ? { md5Key: m.md5Key } : {}),
     rsaPublicKey: m.rsaPublicKey ?? '',
     platformPublicKey: m.platformPublicKey,
     status: m.status,
@@ -34,7 +38,17 @@ function serializeMerchant(m: typeof merchants.$inferSelect) {
 adminMerchantRoutes.get('/', async (c) => {
   const db = getDb();
   const rows = await db.select().from(merchants).orderBy(desc(merchants.createdAt));
-  return c.json(rows.map(serializeMerchant));
+  return c.json(rows.map((row) => serializeMerchant(row)));
+});
+
+adminMerchantRoutes.post('/:id/reveal-md5', async (c) => {
+  const id = c.req.param('id');
+  const db = getDb();
+  const [merchant] = await db.select().from(merchants).where(eq(merchants.id, id));
+  if (!merchant) return c.json({ error: '商户不存在' }, 404);
+  await recordAdminAudit(c, 'merchant.reveal_md5', 'merchant', id, { pid: merchant.pid });
+  c.header('Cache-Control', 'no-store');
+  return c.json({ md5Key: merchant.md5Key });
 });
 
 adminMerchantRoutes.post('/', async (c) => {
@@ -68,7 +82,7 @@ adminMerchantRoutes.post('/', async (c) => {
     .returning();
 
   await recordAdminAudit(c, 'merchant.create', 'merchant', created!.id, { pid: created!.pid });
-  return c.json(serializeMerchant(created!), 201);
+  return c.json(serializeMerchant(created!, { includePlainMd5: true }), 201);
 });
 
 adminMerchantRoutes.put('/:id', async (c) => {
@@ -111,7 +125,7 @@ adminMerchantRoutes.post('/:id/reset-md5', async (c) => {
     .returning();
   if (!updated) return c.json({ error: '商户不存在' }, 404);
   await recordAdminAudit(c, 'merchant.reset_md5', 'merchant', id);
-  return c.json(serializeMerchant(updated));
+  return c.json(serializeMerchant(updated, { includePlainMd5: true }));
 });
 
 adminMerchantRoutes.post('/:id/reset-rsa', async (c) => {

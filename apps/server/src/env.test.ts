@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { loadEnv, resolveDatabaseConfig } from './env.js';
+import { decryptSecret, encryptSecret, needsReEncryption } from './lib/crypto.js';
 
 describe('resolveDatabaseConfig', () => {
   it('prefers DATABASE_URL when provided', () => {
@@ -30,9 +32,10 @@ describe('resolveDatabaseConfig', () => {
 });
 
 describe('loadEnv admin path and root page settings', () => {
+  const validOtpSecret = 'KZXW6YTBOI6W23TPNVSXG43PNU2DKZ3J';
   const baseEnv = {
     DATABASE_URL: 'postgresql://u:p@localhost:5432/epay',
-    ADMIN_OTP_SECRET: 'JBSWY3DPEHPK3PXP',
+    ADMIN_OTP_SECRET: validOtpSecret,
   };
 
   it('uses safe defaults when ADMIN_PATH and ROOT_PAGE_MODE are omitted', () => {
@@ -103,5 +106,53 @@ describe('loadEnv admin path and root page settings', () => {
       TRUSTED_PROXY_IPS: 'loopback, 172.16.0.0/12 , ::1',
     });
     expect(env.trustedProxies).toEqual(['loopback', '172.16.0.0/12', '::1']);
+  });
+
+  it('rejects public example and weak ADMIN_OTP_SECRET values', () => {
+    expect(() =>
+      loadEnv({ ...baseEnv, ADMIN_OTP_SECRET: 'JBSWY3DPEHPK3PXP' }),
+    ).toThrow(/public\/example secret/);
+    expect(() =>
+      loadEnv({ ...baseEnv, ADMIN_OTP_SECRET: 'ABCDEFGH' }),
+    ).toThrow(/too weak/);
+    expect(() =>
+      loadEnv({ ...baseEnv, ADMIN_OTP_SECRET: 'AAAAAAAAAAAAAAAA' }),
+    ).toThrow(/too weak/);
+    expect(() =>
+      loadEnv({ ...baseEnv, ADMIN_OTP_SECRET: 'not-base32-!@#$' }),
+    ).toThrow(/Base32/);
+  });
+
+  it('builds a versioned encryption keyring supporting legacy and previous-key decryption', () => {
+    const legacyOtp = validOtpSecret;
+    const legacyKeyHex = crypto.createHash('sha256').update(`fallback:${legacyOtp}`).digest('hex');
+
+    // Legacy v1 ciphertext encrypted under sha256("fallback:" + ADMIN_OTP_SECRET)
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(legacyKeyHex, 'hex'), iv);
+    const enc = Buffer.concat([cipher.update('sk_live_secret', 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const legacyPayload = `${iv.toString('base64url')}.${tag.toString('base64url')}.${enc.toString('base64url')}`;
+
+    const envFallback = loadEnv(baseEnv);
+    expect(envFallback.usingFallbackEncryptionKey).toBe(true);
+    expect(envFallback.encryptionKeyring.some((k) => k.keyHex === legacyKeyHex)).toBe(true);
+
+    // Explicit 32-byte key + APP_ENCRYPTION_KEY_PREVIOUS
+    const newHexKey = 'a'.repeat(64);
+    const rotatedEnv = loadEnv({
+      ...baseEnv,
+      APP_ENCRYPTION_KEY: newHexKey,
+      APP_ENCRYPTION_KEY_PREVIOUS: `fallback:${legacyOtp}`,
+    });
+    expect(rotatedEnv.usingFallbackEncryptionKey).toBe(false);
+    expect(rotatedEnv.appEncryptionKey).toBe(newHexKey);
+    expect(rotatedEnv.encryptionKeyring.some((k) => k.keyHex === legacyKeyHex)).toBe(true);
+
+    const v2Cipher = encryptSecret('rk_test_rotated', newHexKey);
+    expect(v2Cipher.startsWith('v2:')).toBe(true);
+    expect(decryptSecret(v2Cipher, newHexKey)).toBe('rk_test_rotated');
+    expect(decryptSecret(legacyPayload, legacyKeyHex)).toBe('sk_live_secret');
+    expect(needsReEncryption(legacyPayload)).toBe(true);
   });
 });

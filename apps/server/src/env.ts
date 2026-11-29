@@ -12,6 +12,11 @@ export interface DatabaseConfig {
   ssl: boolean | { rejectUnauthorized: boolean };
 }
 
+export interface EncryptionKeyEntry {
+  id: string;
+  keyHex: string;
+}
+
 export interface AppEnv {
   nodeEnv: string;
   port: number;
@@ -23,6 +28,8 @@ export interface AppEnv {
   database: DatabaseConfig;
   adminOtpSecret: string;
   appEncryptionKey: string;
+  encryptionKeyring: EncryptionKeyEntry[];
+  usingFallbackEncryptionKey: boolean;
   rpId: string;
   rpOrigin: string;
   rpName: string;
@@ -30,6 +37,55 @@ export interface AppEnv {
   stripePublishableKey?: string;
   stripeSecretKey?: string;
   stripeWebhookSecret?: string;
+}
+
+const KNOWN_WEAK_OTP_SECRETS = new Set([
+  'JBSWY3DPEHPK3PXP',
+  'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+  'ORSXG5A',
+  'MFRGGZDFMZTWQ2LK',
+]);
+
+function keyIdForHex(keyHex: string): string {
+  return crypto.createHash('sha256').update(Buffer.from(keyHex, 'hex')).digest('hex').slice(0, 8);
+}
+
+function deriveKeyEntries(rawKey: string, salt: string): EncryptionKeyEntry[] {
+  const trimmed = rawKey.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    const keyHex = trimmed.toLowerCase();
+    return [{ id: keyIdForHex(keyHex), keyHex }];
+  }
+  const scryptKeyHex = crypto.scryptSync(trimmed, salt, 32).toString('hex');
+  const legacySha256Hex = crypto.createHash('sha256').update(trimmed).digest('hex');
+  const entries: EncryptionKeyEntry[] = [{ id: keyIdForHex(scryptKeyHex), keyHex: scryptKeyHex }];
+  if (legacySha256Hex !== scryptKeyHex) {
+    entries.push({ id: keyIdForHex(legacySha256Hex), keyHex: legacySha256Hex });
+  }
+  return entries;
+}
+
+function validateAndNormalizeOtpSecret(rawSecret: string | undefined): string {
+  const trimmed = rawSecret?.trim() || '';
+  if (!trimmed) {
+    throw new Error('ADMIN_OTP_SECRET is required (Base32 TOTP secret).');
+  }
+  const normalized = trimmed.replace(/\s+/g, '').toUpperCase();
+  if (!/^[A-Z2-7]+=*$/.test(normalized)) {
+    throw new Error('ADMIN_OTP_SECRET must be a valid Base32 string (characters A-Z, 2-7).');
+  }
+  const unpadded = normalized.replace(/=+$/, '');
+  if (KNOWN_WEAK_OTP_SECRETS.has(unpadded)) {
+    throw new Error(
+      'ADMIN_OTP_SECRET cannot use a public/example secret (e.g. JBSWY3DPEHPK3PXP). Generate a unique random secret.',
+    );
+  }
+  if (unpadded.length < 16 || new Set(unpadded).size < 4) {
+    throw new Error(
+      'ADMIN_OTP_SECRET is too weak: must be at least 16 Base32 characters with sufficient entropy.',
+    );
+  }
+  return normalized;
 }
 
 export function resolveDatabaseConfig(raw: Record<string, string | undefined>): DatabaseConfig {
@@ -78,10 +134,8 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
   const publicUrl = (raw.PUBLIC_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, '');
   const parsedOrigin = new URL(publicUrl);
 
-  const adminOtpSecret = raw.ADMIN_OTP_SECRET?.trim() || '';
-  if (!adminOtpSecret) {
-    throw new Error('ADMIN_OTP_SECRET is required (Base32 TOTP secret).');
-  }
+  const rawAdminOtpSecret = raw.ADMIN_OTP_SECRET?.trim() || '';
+  const adminOtpSecret = validateAndNormalizeOtpSecret(rawAdminOtpSecret);
 
   const adminPathRaw = raw.ADMIN_PATH?.trim() || '/admin';
   const adminPathParsed = adminPathSchema.safeParse(adminPathRaw);
@@ -119,9 +173,56 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
     .map((entry) => entry.trim())
     .filter(Boolean);
 
-  // Derive a stable 32-byte key from APP_ENCRYPTION_KEY or fallback deterministically from ADMIN_OTP_SECRET.
-  const keySeed = raw.APP_ENCRYPTION_KEY?.trim() || `fallback:${adminOtpSecret}`;
-  const appEncryptionKey = crypto.createHash('sha256').update(keySeed).digest('hex');
+  const keyring: EncryptionKeyEntry[] = [];
+  const seenKeys = new Set<string>();
+  const pushEntries = (entries: EncryptionKeyEntry[]) => {
+    for (const entry of entries) {
+      if (!seenKeys.has(entry.keyHex)) {
+        seenKeys.add(entry.keyHex);
+        keyring.push(entry);
+      }
+    }
+  };
+
+  const explicitAppKey = raw.APP_ENCRYPTION_KEY?.trim() || '';
+  const usingFallbackEncryptionKey = !explicitAppKey;
+
+  if (explicitAppKey) {
+    pushEntries(deriveKeyEntries(explicitAppKey, 'stripe-to-epay:app-enc:v2'));
+  } else {
+    const scryptFallbackHex = crypto
+      .scryptSync(adminOtpSecret, 'stripe-to-epay:fallback-enc:v2', 32)
+      .toString('hex');
+    pushEntries([{ id: keyIdForHex(scryptFallbackHex), keyHex: scryptFallbackHex }]);
+
+    const legacyRawHex = crypto.createHash('sha256').update(`fallback:${rawAdminOtpSecret}`).digest('hex');
+    pushEntries([{ id: keyIdForHex(legacyRawHex), keyHex: legacyRawHex }]);
+    const legacyNormHex = crypto.createHash('sha256').update(`fallback:${adminOtpSecret}`).digest('hex');
+    pushEntries([{ id: keyIdForHex(legacyNormHex), keyHex: legacyNormHex }]);
+  }
+
+  const prevKeysRaw = (raw.APP_ENCRYPTION_KEY_PREVIOUS ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  for (const prev of prevKeysRaw) {
+    if (prev.startsWith('fallback:')) {
+      const prevOtpRaw = prev.slice('fallback:'.length);
+      const prevOtpNorm = prevOtpRaw.replace(/\s+/g, '').toUpperCase();
+      const prevScryptHex = crypto
+        .scryptSync(prevOtpNorm, 'stripe-to-epay:fallback-enc:v2', 32)
+        .toString('hex');
+      const prevLegacyHex = crypto.createHash('sha256').update(prev).digest('hex');
+      pushEntries([
+        { id: keyIdForHex(prevScryptHex), keyHex: prevScryptHex },
+        { id: keyIdForHex(prevLegacyHex), keyHex: prevLegacyHex },
+      ]);
+    } else {
+      pushEntries(deriveKeyEntries(prev, 'stripe-to-epay:app-enc:v2'));
+    }
+  }
+
+  const appEncryptionKey = keyring[0]!.keyHex;
 
   return {
     nodeEnv: raw.NODE_ENV || 'development',
@@ -132,8 +233,10 @@ export function loadEnv(raw: Record<string, string | undefined> = process.env): 
     rootRedirectUrl: rootRedirectUrlParsed.data,
     trustedProxies,
     database: resolveDatabaseConfig(raw),
-    adminOtpSecret: adminOtpSecret.replace(/\s+/g, '').toUpperCase(),
+    adminOtpSecret,
     appEncryptionKey,
+    encryptionKeyring: keyring,
+    usingFallbackEncryptionKey,
     rpId: raw.RP_ID?.trim() || parsedOrigin.hostname,
     rpOrigin: (raw.RP_ORIGIN?.trim() || parsedOrigin.origin).replace(/\/+$/, ''),
     rpName: raw.RP_NAME?.trim() || 'Stripe Epay Gateway',

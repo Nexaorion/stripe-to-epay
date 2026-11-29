@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { getActiveStripeCredentials, getStripeSettings } from '../services/settings.service.js';
+import { PublicError } from './errors.js';
 
 export function createStripeClient(secretKey: string): Stripe {
   return new Stripe(secretKey);
@@ -9,7 +10,7 @@ export async function getActiveStripeContext() {
   const settings = await getStripeSettings();
   const creds = getActiveStripeCredentials(settings);
   if (!creds.secretKey) {
-    throw new Error(`Stripe ${creds.mode} API Key 未配置，请先在后台「Stripe 设置」中填写`);
+    throw new PublicError(`Stripe ${creds.mode} API Key 未配置，请先在后台「Stripe 设置」中填写`);
   }
   return {
     stripe: createStripeClient(creds.secretKey),

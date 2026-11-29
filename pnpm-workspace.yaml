@@ -7,3 +7,6 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@iconify-json/lucide@1.2.161'
+
+overrides:
+  ansi-regex: '>=5.0.1'

@@ -3,7 +3,7 @@ import {
   startRegistration,
   type PublicKeyCredentialCreationOptionsJSON,
 } from '@simplewebauthn/browser';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { normalizeAdminPath, type SiteSettingsInput } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
@@ -50,6 +50,16 @@ const registering = ref(false);
 const qrDialogOpen = ref(false);
 const qrDataUrl = ref('');
 const qrUri = ref('');
+const totpVerifyCode = ref('');
+const verifyingQr = ref(false);
+
+watch(qrDialogOpen, (open) => {
+  if (!open) {
+    qrDataUrl.value = '';
+    qrUri.value = '';
+    totpVerifyCode.value = '';
+  }
+});
 
 const siteForm = ref<SiteSettingsInput>({
   siteName: 'Stripe Epay Gateway',
@@ -265,14 +275,30 @@ async function deletePasskey(id: string) {
   }
 }
 
-async function showTotpQr() {
+function showTotpQr() {
+  qrDataUrl.value = '';
+  qrUri.value = '';
+  totpVerifyCode.value = '';
+  qrDialogOpen.value = true;
+}
+
+async function confirmAndLoadTotpQr() {
+  if (verifyingQr.value) return;
+  const code = totpVerifyCode.value.trim();
+  if (!code) {
+    toast.error('请输入 6 位动态验证码');
+    return;
+  }
+  verifyingQr.value = true;
   try {
-    const res = await api.get<{ uri: string; qrDataUrl: string }>('/api/admin/auth/totp/qr');
+    const res = await api.post<{ uri: string; qrDataUrl: string }>('/api/admin/auth/totp/qr', { code });
     qrDataUrl.value = res.qrDataUrl;
     qrUri.value = res.uri;
-    qrDialogOpen.value = true;
+    totpVerifyCode.value = '';
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '获取二维码失败');
+  } finally {
+    verifyingQr.value = false;
   }
 }
 
@@ -693,10 +719,30 @@ onMounted(load);
     </div>
 
     <UiDialog v-model:open="qrDialogOpen" title="TOTP 验证器二维码" max-width-class="max-w-xs">
-      <div class="flex flex-col items-center gap-3 text-center">
-        <img v-if="qrDataUrl" :src="qrDataUrl" alt="TOTP QR" class="w-52 max-w-full aspect-square rounded-xl border border-zinc-200 dark:border-zinc-800" />
+      <div v-if="qrDataUrl" class="flex flex-col items-center gap-3 text-center">
+        <img :src="qrDataUrl" alt="TOTP QR" class="w-52 max-w-full aspect-square rounded-xl border border-zinc-200 dark:border-zinc-800" />
         <input readonly :value="qrUri" class="input-base text-[11px] font-mono" />
       </div>
+      <form v-else class="space-y-4" @submit.prevent="confirmAndLoadTotpQr">
+        <p class="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+          查看或导出 TOTP 二维码前，请输入当前 6 位动态验证码进行二次确认。
+        </p>
+        <input
+          v-model="totpVerifyCode"
+          type="text"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="8"
+          placeholder="输入 6 位 TOTP 验证码"
+          class="input-base text-center font-mono tracking-widest"
+        />
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn-secondary" @click="qrDialogOpen = false">取消</button>
+          <button type="submit" class="btn-primary" :disabled="verifyingQr">
+            {{ verifyingQr ? '验证中...' : '验证并查看' }}
+          </button>
+        </div>
+      </form>
     </UiDialog>
   </div>
 </template>

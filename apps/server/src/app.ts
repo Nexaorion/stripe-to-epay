@@ -8,7 +8,9 @@ import {
   type SiteSettingsInput,
   type StripeSettingsInput,
 } from '@stripe-to-epay/shared';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { verifyTestNotifySinkToken } from './lib/url-security.js';
 import { securityHeadersMiddleware } from './middleware/csp.js';
 import { createAdminAuthRoutes } from './routes/admin/auth.routes.js';
 import { adminDashboardRoutes } from './routes/admin/dashboard.routes.js';
@@ -25,6 +27,50 @@ import { webhookRoutes } from './routes/webhook.routes.js';
 import { buildPublicSiteBranding, getSiteSettings, getStripeSettings } from './services/settings.service.js';
 
 const CASHIER_PAGE_REGEX = /^\/pay\/[^/]+(?:\/return)?\/?$/;
+
+const BODY_LIMIT_64KB = 64 * 1024;
+const BODY_LIMIT_1MB = 1024 * 1024;
+const BODY_LIMIT_2MB = 2 * 1024 * 1024;
+
+function resolveBodyLimitBytes(reqPath: string): number {
+  if (
+    reqPath === '/submit.php' ||
+    reqPath === '/mapi.php' ||
+    reqPath === '/api.php' ||
+    reqPath.startsWith('/api/pay/') ||
+    reqPath.startsWith('/api/merchant/') ||
+    reqPath.startsWith('/api/cashier/')
+  ) {
+    return BODY_LIMIT_64KB;
+  }
+  if (reqPath === '/api/webhooks/stripe' || reqPath === '/api/admin/settings/site') {
+    return BODY_LIMIT_2MB;
+  }
+  return BODY_LIMIT_1MB;
+}
+
+const bodyLimit64Kb = bodyLimit({
+  maxSize: BODY_LIMIT_64KB,
+  onError: (c) =>
+    c.req.path === '/submit.php'
+      ? c.text('Payload Too Large', 413)
+      : c.json({ error: '请求体过大' }, 413),
+});
+const bodyLimit1Mb = bodyLimit({
+  maxSize: BODY_LIMIT_1MB,
+  onError: (c) => c.json({ error: '请求体过大' }, 413),
+});
+const bodyLimit2Mb = bodyLimit({
+  maxSize: BODY_LIMIT_2MB,
+  onError: (c) => c.json({ error: '请求体过大' }, 413),
+});
+
+const dynamicBodyLimitMiddleware: MiddlewareHandler = async (c, next) => {
+  const limit = resolveBodyLimitBytes(c.req.path);
+  if (limit === BODY_LIMIT_64KB) return bodyLimit64Kb(c, next);
+  if (limit === BODY_LIMIT_2MB) return bodyLimit2Mb(c, next);
+  return bodyLimit1Mb(c, next);
+};
 
 function escapeHtml(value: string): string {
   return value
@@ -96,11 +142,30 @@ export function createApp(options?: {
   }
 
   app.use('*', securityHeadersMiddleware);
+  app.use('*', dynamicBodyLimitMiddleware);
 
   app.get('/healthz', (c) => c.json({ ok: true, ts: new Date().toISOString() }));
 
-  // Built-in sink for admin test orders so simulate-order notifications succeed cleanly.
-  app.all('/api/test-notify-sink', (c) => c.text('success'));
+  // Built-in signed sink for admin test orders so simulate-order notifications succeed cleanly.
+  app.all('/api/test-notify-sink', async (c) => {
+    const url = new URL(c.req.url);
+    const sinkToken = url.searchParams.get('sink_token');
+    let outTradeNo = url.searchParams.get('out_trade_no') ?? '';
+    if (!outTradeNo && c.req.method === 'POST') {
+      const form = (await c.req.parseBody().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof form.out_trade_no === 'string') {
+        outTradeNo = form.out_trade_no;
+      }
+    }
+    try {
+      if (!outTradeNo || !verifyTestNotifySinkToken(outTradeNo, sinkToken)) {
+        return c.json({ error: 'Not Found' }, 404);
+      }
+    } catch {
+      return c.json({ error: 'Not Found' }, 404);
+    }
+    return c.text('success');
+  });
 
   app.route('/', createSiteRoutes(loadSiteSettings));
   app.route('/', epayV1Routes);
@@ -121,6 +186,7 @@ export function createApp(options?: {
     const relRoot = path.relative(process.cwd(), absRoot).replace(/\\/g, '/') || '.';
     app.use('/assets/*', serveStatic({ root: relRoot }));
     app.use('/favicon.svg', serveStatic({ root: relRoot }));
+    app.use('/theme-init.js', serveStatic({ root: relRoot }));
 
     const indexHtmlPath = path.join(absRoot, 'index.html');
     app.get('*', async (c) => {
@@ -138,6 +204,7 @@ export function createApp(options?: {
         site = await loadSiteSettings();
       } catch {
         if (CASHIER_PAGE_REGEX.test(reqPath)) {
+          c.header('Cache-Control', 'no-store');
           c.header('X-Robots-Tag', 'noindex, nofollow');
           return c.html(rawHtml);
         }
@@ -175,6 +242,7 @@ export function createApp(options?: {
 
       if (CASHIER_PAGE_REGEX.test(reqPath)) {
         const advancedFraudSignals = await resolveAdvancedFraudSignals();
+        c.header('Cache-Control', 'no-store');
         c.header('X-Robots-Tag', 'noindex, nofollow');
         return c.html(
           injectSiteBrandingHtml(rawHtml, branding, {

@@ -4,6 +4,31 @@ import { feeRules, merchants, orders, paymentChannelMappings } from '../db/schem
 const state = vi.hoisted(() => ({
   orderRow: null as any,
   merchantRow: { pid: '1001', name: 'Test Merchant' } as any,
+  channelRows: [
+    {
+      id: 'ch-card',
+      epayType: 'card',
+      displayName: '银行卡',
+      icon: 'i-lucide-credit-card',
+      enabled: true,
+      sortOrder: 10,
+      stripePaymentMethodKey: 'card',
+      stripePmcId: null,
+      excludedMethods: [],
+    },
+    {
+      id: 'ch-alipay',
+      epayType: 'alipay',
+      displayName: '支付宝',
+      icon: 'i-lucide-wallet',
+      enabled: true,
+      sortOrder: 20,
+      stripePaymentMethodKey: 'alipay',
+      stripePmcId: null,
+      excludedMethods: [],
+    },
+  ] as any[],
+  feeRuleRows: [] as any[],
   updateHistory: [] as Array<Record<string, unknown>>,
   expireMock: vi.fn<(id: string) => Promise<unknown>>(),
   retrieveMock: vi.fn<(id: string) => Promise<unknown>>(),
@@ -31,13 +56,13 @@ vi.mock('../db/index.js', () => ({
         }
         if (table === feeRules) {
           return {
-            orderBy: async () => [],
+            orderBy: async () => state.feeRuleRows,
           };
         }
         if (table === paymentChannelMappings) {
           return {
-            orderBy: async () => [],
-            then: (resolve: (rows: unknown[]) => void) => resolve([]),
+            orderBy: async () => state.channelRows,
+            then: (resolve: (rows: unknown[]) => void) => resolve(state.channelRows),
           };
         }
         if (table === merchants) {
@@ -205,6 +230,7 @@ describe('order session retirement on retry', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.updateHistory = [];
+    state.feeRuleRows = [];
     state.stripeSettingsOverride = {};
     state.dispatchNotifyMock.mockResolvedValue({ succeeded: true, responseBody: 'success' });
     state.orderRow = makePendingOrder();
@@ -342,6 +368,7 @@ describe('Radar risk-factor collection and charge outcome extraction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.updateHistory = [];
+    state.feeRuleRows = [];
     state.stripeSettingsOverride = {};
     state.dispatchNotifyMock.mockResolvedValue({ succeeded: true, responseBody: 'success' });
     state.orderRow = makePendingOrder({
@@ -494,5 +521,71 @@ describe('Radar risk-factor collection and charge outcome extraction', () => {
     expect(state.orderRow.status).toBe('paid');
     expect(state.orderRow.notifyStatus).toBe('pending');
     expect(state.dispatchNotifyMock).toHaveBeenCalledWith(state.orderRow.id);
+  });
+
+  it('rejects javascript: return_url and private notify_url when creating an order', async () => {
+    state.orderRow = null;
+    await expect(
+      createOrReuseOrder({
+        merchant: testMerchant,
+        protocol: 'v1',
+        outTradeNo: 'XSS1',
+        name: 'Test',
+        money: 10,
+        epayType: 'card',
+        notifyUrl: 'https://shop.example.com/notify',
+        returnUrl: "javascript:document.title='pwned'//",
+      }),
+    ).rejects.toThrow(/return_url/);
+
+    await expect(
+      createOrReuseOrder({
+        merchant: testMerchant,
+        protocol: 'v1',
+        outTradeNo: 'SSRF1',
+        name: 'Test',
+        money: 10,
+        epayType: 'card',
+        notifyUrl: 'http://169.254.169.254/latest/meta-data',
+        returnUrl: 'https://shop.example.com/return',
+      }),
+    ).rejects.toThrow(/notify_url/);
+  });
+
+  it('rejects unknown/disabled selectedMethodKey and enforces locked channel', async () => {
+    await expect(
+      ensureStripeCheckoutSession(state.orderRow.id, { selectedMethodKey: 'non_existent_method' }),
+    ).rejects.toThrow(/不支持或已禁用/);
+
+    state.orderRow = makePendingOrder({ epayType: 'alipay', selectedMethodKey: 'alipay' });
+    await expect(
+      ensureStripeCheckoutSession(state.orderRow.id, { selectedMethodKey: 'card' }),
+    ).rejects.toThrow(/已指定支付方式/);
+  });
+
+  it('rejects livemode mismatch and underpayment during settlement', async () => {
+    const wrongMode = await markOrderPaidFromStripeSession({
+      id: 'cs_test_123',
+      livemode: true,
+      payment_status: 'paid',
+      payment_intent: 'pi_test_1',
+      currency: 'usd',
+      amount_total: 1400,
+      metadata: { order_id: state.orderRow.id },
+    } as any);
+    expect(wrongMode).toBe(false);
+    expect(state.orderRow.status).toBe('pending');
+
+    const underpaid = await markOrderPaidFromStripeSession({
+      id: 'cs_test_123',
+      livemode: false,
+      payment_status: 'paid',
+      payment_intent: 'pi_test_2',
+      currency: 'usd',
+      amount_total: 100,
+      metadata: { order_id: state.orderRow.id },
+    } as any);
+    expect(underpaid).toBe(false);
+    expect(state.orderRow.status).toBe('pending');
   });
 });

@@ -3,6 +3,8 @@ import { Hono } from 'hono';
 import { calculateFees, fromMinorUnits } from '@stripe-to-epay/shared';
 import { getDb } from '../db/index.js';
 import { merchants, orders, paymentChannelMappings } from '../db/schema.js';
+import { toPublicErrorMessage } from '../lib/errors.js';
+import { FixedWindowRateLimiter } from '../lib/rate-limit.js';
 import { getClientIp } from '../middleware/admin-auth.js';
 import { buildMerchantReturnUrl } from '../services/notify.service.js';
 import {
@@ -12,43 +14,46 @@ import {
 } from '../services/order.service.js';
 import { getSiteSettings, getStripeSettings } from '../services/settings.service.js';
 
-const cashierRateBuckets = new Map<string, { count: number; resetAt: number }>();
-let nextCashierBucketExpiry = Infinity;
+const cashierRateLimiter = new FixedWindowRateLimiter();
+const syncThrottleMap = new Map<string, number>();
+const SYNC_MIN_INTERVAL_MS = 5_000;
 
 export function checkCashierRateLimit(key: string, limit: number, windowMs = 60_000): boolean {
-  const now = Date.now();
-  if (cashierRateBuckets.size > 0 && now >= nextCashierBucketExpiry) {
-    let minResetAt = Infinity;
-    for (const [k, b] of cashierRateBuckets.entries()) {
-      if (b.resetAt <= now) {
-        cashierRateBuckets.delete(k);
-      } else if (b.resetAt < minResetAt) {
-        minResetAt = b.resetAt;
-      }
-    }
-    nextCashierBucketExpiry = minResetAt;
-  }
-
-  const bucket = cashierRateBuckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    const resetAt = now + windowMs;
-    cashierRateBuckets.set(key, { count: 1, resetAt });
-    if (resetAt < nextCashierBucketExpiry) {
-      nextCashierBucketExpiry = resetAt;
-    }
-    return true;
-  }
-  if (bucket.count >= limit) return false;
-  bucket.count += 1;
-  return true;
+  return cashierRateLimiter.check(key, limit, windowMs);
 }
 
 export function resetCashierRateLimits(): void {
-  cashierRateBuckets.clear();
-  nextCashierBucketExpiry = Infinity;
+  cashierRateLimiter.clear();
+}
+
+export function resetCashierSyncThrottle(): void {
+  syncThrottleMap.clear();
+}
+
+function canSyncOrderNow(tradeNo: string): boolean {
+  const now = Date.now();
+  if (syncThrottleMap.size > 5_000) {
+    for (const [k, ts] of syncThrottleMap) {
+      if (now - ts >= SYNC_MIN_INTERVAL_MS) {
+        syncThrottleMap.delete(k);
+      }
+    }
+  }
+  const last = syncThrottleMap.get(tradeNo);
+  if (last !== undefined && now - last < SYNC_MIN_INTERVAL_MS) {
+    return false;
+  }
+  syncThrottleMap.set(tradeNo, now);
+  return true;
 }
 
 export const cashierRoutes = new Hono();
+
+cashierRoutes.use('/api/cashier/*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store');
+  c.header('Pragma', 'no-cache');
+});
 
 async function buildCashierPayload(order: typeof orders.$inferSelect, clientSecret: string | null, publishableKey: string) {
   const db = getDb();
@@ -153,7 +158,7 @@ cashierRoutes.get('/api/cashier/:tradeNo', async (c) => {
     const payload = await buildCashierPayload(sessionRes.order, sessionRes.clientSecret, sessionRes.publishableKey);
     return c.json(payload);
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '初始化支付会话失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '初始化支付会话失败', 'cashier:init') }, 400);
   }
 });
 
@@ -174,23 +179,31 @@ cashierRoutes.post('/api/cashier/:tradeNo/session', async (c) => {
 
   try {
     const sessionRes = await ensureStripeCheckoutSession(order.id, {
-      selectedMethodKey: body.selectedMethodKey ?? null,
+      selectedMethodKey: body.selectedMethodKey === undefined ? undefined : body.selectedMethodKey,
     });
     const payload = await buildCashierPayload(sessionRes.order, sessionRes.clientSecret, sessionRes.publishableKey);
     return c.json({ ...payload, recreated: sessionRes.recreated });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '切换支付方式失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '切换支付方式失败', 'cashier:session') }, 400);
   }
 });
 
 cashierRoutes.get('/api/cashier/:tradeNo/status', async (c) => {
   const tradeNo = c.req.param('tradeNo');
+  const ip = getClientIp(c) || 'unknown';
+  if (
+    !checkCashierRateLimit(`status:ip:${ip}`, 120) ||
+    !checkCashierRateLimit(`status:order:${tradeNo}`, 60)
+  ) {
+    return c.json({ error: '请求过于频繁，请稍后再试' }, 429);
+  }
+
   const sync = c.req.query('sync') === '1';
   const db = getDb();
   let [order] = await db.select().from(orders).where(eq(orders.tradeNo, tradeNo));
   if (!order) return c.json({ error: '订单不存在' }, 404);
 
-  if (sync && order.status === 'pending' && order.stripeSessionId) {
+  if (sync && order.status === 'pending' && order.stripeSessionId && canSyncOrderNow(tradeNo)) {
     try {
       order = await syncOrderWithStripe(order.id);
     } catch {

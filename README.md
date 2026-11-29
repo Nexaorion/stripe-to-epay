@@ -11,14 +11,17 @@
 cp .env.example .env
 ```
 
-1. 生成并设置 `ADMIN_OTP_SECRET`：
+1. 生成并设置 `ADMIN_OTP_SECRET` 与 `APP_ENCRYPTION_KEY`：
 
 ```sh
-# Node.js
+# 生成 ADMIN_OTP_SECRET (Node.js)
 node -e "const c='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';console.log([...require('crypto').randomBytes(32)].map(x=>c[x%32]).join(''))"
 
-# Python
+# 生成 ADMIN_OTP_SECRET (Python)
 python3 -c "import secrets, base64; print(base64.b32encode(secrets.token_bytes(20)).decode())"
+
+# 生成 APP_ENCRYPTION_KEY (32 字节随机十六进制)
+openssl rand -hex 32
 ```
 
 ### 方式一：一键启动
@@ -80,11 +83,18 @@ docker compose -f docker-compose.external-pg.yml up -d
 | `ADMIN_PATH` | 管理员后台初始安全入口（默认 `/admin`） | 否 |
 | `ROOT_PAGE_MODE` | 根目录 `/` 访问模式：`landing` / `redirect` / `not_found` | 否 |
 | `ROOT_REDIRECT_URL` | 根目录跳转目标地址（`ROOT_PAGE_MODE=redirect` 时必填） | 否 |
-| `TRUSTED_PROXY_IPS` | 可信反向代理 IP/CIDR 列表（逗号分隔，支持 `loopback`/`private`） | 否 |
+| `TRUSTED_PROXY_IPS` | 可信反向代理 IP/CIDR 列表（逗号分隔，支持 `loopback`/`private`）。**经 Nginx/Caddy/Cloudflare 等反代部署时务必配置，否则限流与审计会统计为同一代理 IP** | 否 |
 | `DATABASE_URL` | PostgreSQL 连接字符串 | 二选一 |
 | `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_SSL` | PostgreSQL 分参数连接配置 | 二选一 |
-| `APP_ENCRYPTION_KEY` | 数据库加密密钥 | 否 |
+| `APP_ENCRYPTION_KEY` | 数据库加密密钥（推荐 32 字节随机 hex） | 推荐必填 |
+| `APP_ENCRYPTION_KEY_PREVIOUS` | 密钥轮换时保留的旧密钥（逗号分隔），配合 `reencrypt` 脚本迁移历史密文 | 否 |
 | `RP_ID` / `RP_ORIGIN` | Passkey 域名与 Origin | 否 |
+
+## 安全与运维说明
+
+- **密钥轮换**：修改 `APP_ENCRYPTION_KEY` 时，将旧密钥加入 `APP_ENCRYPTION_KEY_PREVIOUS`，执行 `pnpm --filter @stripe-to-epay/server reencrypt:dist`（或容器内 `node dist/scripts/reencrypt.js`）重加密历史密文后即可移除旧密钥。
+- **商户回调域名白名单**：可在管理后台「商户」配置 `allowedDomains` 限制 `notify_url` / `return_url` 域名；系统同时默认拦截内网、回环及云元数据地址以防 SSRF。
+- **V1 查单/退款接口**：`/api.php` 仅接受 `POST` 请求并在请求体中传递商户 `key`，禁止在 URL 查询串中传密钥。
 
 ## 开发
 

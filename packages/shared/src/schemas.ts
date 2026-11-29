@@ -67,7 +67,7 @@ export const merchantWriteSchema = z.object({
   name: z.string().trim().min(1, '请输入商户名称').max(80),
   status: z.enum(['active', 'disabled']).default('active'),
   epayVersion: z.enum(['both', 'v1', 'v2']).default('both'),
-  md5Key: z.string().trim().min(8).max(128).optional(),
+  md5Key: z.string().trim().min(32, 'MD5 密钥长度至少为 32 位').max(128).optional(),
   rsaPublicKey: z.string().trim().nullable().optional(),
   allowedDomains: z.string().trim().max(500).nullable().optional(),
   remark: z.string().trim().max(255).nullable().optional(),
@@ -331,6 +331,24 @@ export const refundRequestSchema = z.object({
   includeFee: z.boolean().default(false),
   reason: z.enum(['duplicate', 'fraudulent', 'requested_by_customer']).default('requested_by_customer'),
 });
+
+export function parseSafeHttpUrl(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 export const optionalCustomerEmailSchema = z.string().trim().max(254).email();
 

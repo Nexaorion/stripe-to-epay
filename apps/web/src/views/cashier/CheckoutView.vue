@@ -12,7 +12,7 @@ import type {
 } from '@stripe/stripe-js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatMinorMoney } from '@stripe-to-epay/shared';
+import { formatMinorMoney, parseSafeHttpUrl } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
 import BrandMark from '../../components/ui/BrandMark.vue';
 import { useTheme } from '../../composables/useTheme';
@@ -395,6 +395,7 @@ const isCurrencyConverted = computed(() => {
 });
 
 const isEmailLocked = computed(() => Boolean(data.value?.order.customerEmail));
+const safeMerchantReturnUrl = computed(() => parseSafeHttpUrl(data.value?.merchantReturnUrl));
 const shouldMountBillingAddress = computed(() =>
   Boolean(data.value?.stripe.billingAddressCollection === 'required' || data.value?.stripe.automaticTaxEnabled),
 );
@@ -771,7 +772,12 @@ onUnmounted(() => {
             {{ data.order.status === 'paid' ? '订单已完成支付' : '订单已关闭' }}
           </h1>
           <p class="text-sm text-zinc-500 dark:text-zinc-400 mb-5 break-all">订单号：{{ data.order.outTradeNo }}</p>
-          <a v-if="data.merchantReturnUrl" :href="data.merchantReturnUrl" class="btn-primary no-underline">
+          <a
+            v-if="safeMerchantReturnUrl"
+            :href="safeMerchantReturnUrl"
+            rel="noopener noreferrer"
+            class="btn-primary no-underline"
+          >
             返回商户页面
           </a>
         </div>

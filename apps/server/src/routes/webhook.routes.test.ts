@@ -187,6 +187,17 @@ describe('Stripe Radar & Dispute webhooks', () => {
     state.orderRow = makeOrder();
   });
 
+  it('rejects webhooks whose livemode mismatches active Stripe mode', async () => {
+    const res = await postWebhook({
+      id: 'evt_wrong_mode',
+      type: 'review.opened',
+      livemode: true,
+      data: { object: { id: 'prv_1' } },
+    });
+    expect(res.status).toBe(400);
+    expect(state.orderRow.radarReviewStatus).toBeNull();
+  });
+
   it('handles review.opened (holds pending notify) and review.closed approved (releases notify)', async () => {
     const openRes = await postWebhook({
       id: 'evt_rev_open',

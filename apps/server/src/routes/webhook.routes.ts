@@ -1,4 +1,4 @@
-import { eq, or } from 'drizzle-orm';
+import { eq, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import type Stripe from 'stripe';
 import type { OrderRadarSnapshot } from '@stripe-to-epay/shared';
@@ -53,11 +53,13 @@ webhookRoutes.post('/api/webhooks/stripe', async (c) => {
       return c.json({ error: 'Stripe Webhook Secret 未配置' }, 500);
     }
     event = stripe.webhooks.constructEvent(rawBody, sig, creds.webhookSecret);
+    if (typeof event.livemode === 'boolean' && event.livemode !== (creds.mode === 'live')) {
+      console.error(`[webhook] livemode mismatch: event.livemode=${event.livemode}, mode=${creds.mode}`);
+      return c.json({ error: 'Webhook 模式与当前 Stripe 配置不匹配' }, 400);
+    }
   } catch (err) {
-    return c.json(
-      { error: `Webhook 签名验证失败: ${err instanceof Error ? err.message : String(err)}` },
-      400,
-    );
+    console.error('[webhook] signature verification failed:', err);
+    return c.json({ error: 'Webhook 签名验证失败' }, 400);
   }
 
   const db = getDb();
@@ -128,12 +130,11 @@ webhookRoutes.post('/api/webhooks/stripe', async (c) => {
           if (order) {
             relatedOrderId = order.id;
             const refundedMinor = charge.amount_refunded ?? order.refundedAmountMinor;
-            const nextStatus = refundedMinor >= order.payableAmountMinor ? 'refunded' : 'partial_refunded';
             await db
               .update(orders)
               .set({
-                refundedAmountMinor: refundedMinor,
-                status: nextStatus,
+                refundedAmountMinor: sql`GREATEST(${orders.refundedAmountMinor}, ${refundedMinor})`,
+                status: sql`CASE WHEN GREATEST(${orders.refundedAmountMinor}, ${refundedMinor}) >= ${orders.payableAmountMinor} THEN 'refunded' ELSE 'partial_refunded' END`,
                 updatedAt: new Date(),
               })
               .where(eq(orders.id, order.id));

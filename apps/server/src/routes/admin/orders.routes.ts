@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { refundRequestSchema, type OrderRadarSnapshot } from '@stripe-to-epay/shared';
 import { getDb } from '../../db/index.js';
 import { merchants, notifyLogs, orders, refunds } from '../../db/schema.js';
+import { toPublicErrorMessage } from '../../lib/errors.js';
 import { getActiveStripeContext } from '../../lib/stripe-client.js';
 import {
   recordAdminAudit,
@@ -124,11 +125,11 @@ adminOrderRoutes.get('/:id', async (c) => {
 adminOrderRoutes.post('/:id/notify', async (c) => {
   const id = c.req.param('id');
   try {
-    const res = await dispatchMerchantNotify(id);
+    const res = await dispatchMerchantNotify(id, { force: true });
     await recordAdminAudit(c, 'order.resend_notify', 'order', id, { succeeded: res.succeeded });
     return c.json(res);
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '发送通知失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '发送通知失败', 'admin-orders:notify') }, 400);
   }
 });
 
@@ -139,7 +140,7 @@ adminOrderRoutes.post('/:id/sync', async (c) => {
     await recordAdminAudit(c, 'order.sync_stripe', 'order', id, { status: fresh.status });
     return c.json({ ok: true, status: fresh.status });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '同步失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '同步失败', 'admin-orders:sync') }, 400);
   }
 });
 
@@ -187,7 +188,7 @@ adminOrderRoutes.post('/:id/refund', async (c) => {
     });
     return c.json({ ok: true, refund });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '退款失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '退款失败', 'admin-orders:refund') }, 400);
   }
 });
 
@@ -206,7 +207,7 @@ adminOrderRoutes.post('/:id/radar/approve-review', async (c) => {
       const { stripe } = await getActiveStripeContext();
       await stripe.reviews.approve(reviewId);
     } catch (err) {
-      return c.json({ error: err instanceof Error ? err.message : '调用 Stripe 批准审核失败' }, 400);
+      return c.json({ error: toPublicErrorMessage(err, '调用 Stripe 批准审核失败', 'admin-orders:approve-review') }, 400);
     }
   }
 
@@ -287,6 +288,6 @@ adminOrderRoutes.post('/:id/radar/refund-fraud', async (c) => {
     });
     return c.json({ ok: true, refund });
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '欺诈退款失败' }, 400);
+    return c.json({ error: toPublicErrorMessage(err, '欺诈退款失败', 'admin-orders:refund-fraud') }, 400);
   }
 });

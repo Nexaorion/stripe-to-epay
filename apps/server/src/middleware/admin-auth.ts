@@ -7,7 +7,9 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { getDb } from '../db/index.js';
 import { adminAuditLogs, adminSessions } from '../db/schema.js';
+import { getEnv } from '../env.js';
 import { sha256Hex } from '../lib/crypto.js';
+import { FixedWindowRateLimiter } from '../lib/rate-limit.js';
 
 export const ADMIN_SESSION_COOKIE = 'se_admin_session';
 export const ADMIN_ENTRY_HEADER = 'x-admin-entry';
@@ -16,9 +18,8 @@ export interface AdminContextVariables {
   adminSession: typeof adminSessions.$inferSelect;
 }
 
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
-const entryProbeBuckets = new Map<string, { count: number; resetAt: number }>();
-let nextProbeBucketExpiry = Infinity;
+const authRateLimiter = new FixedWindowRateLimiter();
+const entryProbeLimiter = new FixedWindowRateLimiter();
 
 function normalizeIpAddress(raw: string | undefined): string {
   if (!raw) return '';
@@ -127,37 +128,11 @@ export function isValidAdminEntry(candidate: string | undefined, configuredAdmin
 }
 
 export function checkEntryProbeRateLimit(ip: string, limit = 30, windowMs = 5 * 60_000): boolean {
-  const key = ip || 'unknown';
-  const now = Date.now();
-  if (now >= nextProbeBucketExpiry) {
-    let earliestExpiry = Infinity;
-    for (const [bucketKey, entry] of entryProbeBuckets) {
-      if (entry.resetAt <= now) {
-        entryProbeBuckets.delete(bucketKey);
-      } else if (entry.resetAt < earliestExpiry) {
-        earliestExpiry = entry.resetAt;
-      }
-    }
-    nextProbeBucketExpiry = earliestExpiry;
-  }
-
-  const bucket = entryProbeBuckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    const resetAt = now + windowMs;
-    entryProbeBuckets.set(key, { count: 1, resetAt });
-    if (resetAt < nextProbeBucketExpiry) {
-      nextProbeBucketExpiry = resetAt;
-    }
-    return true;
-  }
-  if (bucket.count >= limit) return false;
-  bucket.count += 1;
-  return true;
+  return entryProbeLimiter.check(ip, limit, windowMs);
 }
 
 export function resetEntryProbeRateLimits(): void {
-  entryProbeBuckets.clear();
-  nextProbeBucketExpiry = Infinity;
+  entryProbeLimiter.clear();
 }
 
 export function createRequireAdminEntry(
@@ -216,26 +191,68 @@ export function getClientIp(c: Context, trustedProxies = getTrustedProxiesFromEn
 }
 
 export function checkAuthRateLimit(ip: string, limit = 10, windowMs = 5 * 60_000): boolean {
-  const key = ip || 'unknown';
-  const now = Date.now();
-  const bucket = rateBuckets.get(key);
-  if (!bucket || bucket.resetAt <= now) {
-    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (bucket.count >= limit) return false;
-  bucket.count += 1;
-  return true;
+  return authRateLimiter.check(ip, limit, windowMs);
 }
 
 export function resetAuthRateLimit(ip: string): void {
-  rateBuckets.delete(ip || 'unknown');
+  authRateLimiter.reset(ip);
+}
+
+function getAllowedAdminOrigins(c: Context): Set<string> {
+  const allowed = new Set<string>();
+  try {
+    allowed.add(new URL(c.req.url).origin);
+  } catch {
+    // Ignore malformed request URL
+  }
+  try {
+    allowed.add(new URL(getEnv().publicUrl).origin);
+  } catch {
+    // Env may be unconfigured in unit tests
+  }
+  return allowed;
+}
+
+function isSameOriginAdminRequest(c: Context): boolean {
+  const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
+  const allowedOrigins = getAllowedAdminOrigins(c);
+  const originHeader = c.req.header('origin')?.trim();
+  if (originHeader) {
+    try {
+      return allowedOrigins.has(new URL(originHeader).origin);
+    } catch {
+      return false;
+    }
+  }
+
+  const method = c.req.method.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const referer = c.req.header('referer')?.trim();
+    if (referer) {
+      try {
+        return allowedOrigins.has(new URL(referer).origin);
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 export const requireAdminAuth: MiddlewareHandler<{ Variables: AdminContextVariables }> = async (
   c,
   next,
 ) => {
+  c.header('Cache-Control', 'no-store');
+  if (!isSameOriginAdminRequest(c)) {
+    return c.json({ error: '禁止跨站请求' }, 403);
+  }
+
   const rawToken = getCookie(c, ADMIN_SESSION_COOKIE);
   if (!rawToken) {
     return c.json({ error: '未登录或会话已过期' }, 401);
