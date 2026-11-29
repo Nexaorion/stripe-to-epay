@@ -54,7 +54,7 @@ function formatOrderForEpay(order: typeof orders.$inferSelect, pid: string) {
     ),
     status: order.status === 'paid' || order.status === 'partial_refunded' || order.status === 'refunded' ? 1 : 0,
     param: order.param,
-    buyer: '',
+    buyer: order.customerEmail || '',
   };
 }
 
@@ -78,7 +78,19 @@ export const epayV1Routes = new Hono();
 
 async function handleSubmit(c: Context) {
   const params = await readFlexibleParams(c);
-  const { pid, out_trade_no, notify_url, return_url = '', name, money, type = '', param = '', sign } = params;
+  const {
+    pid,
+    out_trade_no,
+    notify_url,
+    return_url = '',
+    name,
+    money,
+    type = '',
+    param = '',
+    customer_email = '',
+    email = '',
+    sign,
+  } = params;
 
   if (!pid || !out_trade_no || !notify_url || !name || !money || !sign) {
     return c.html(renderHtmlError('缺少必填参数 (pid/out_trade_no/notify_url/name/money/sign)'), 400);
@@ -106,6 +118,7 @@ async function handleSubmit(c: Context) {
       epayType: type,
       notifyUrl: notify_url,
       returnUrl: return_url,
+      customerEmail: customer_email || email,
       param,
       clientIp: getClientIp(c),
     });
@@ -121,7 +134,20 @@ epayV1Routes.post('/submit.php', handleSubmit);
 
 epayV1Routes.post('/mapi.php', async (c) => {
   const params = await readFlexibleParams(c);
-  const { pid, out_trade_no, notify_url, return_url = '', name, money, type = '', param = '', clientip = '', sign } = params;
+  const {
+    pid,
+    out_trade_no,
+    notify_url,
+    return_url = '',
+    name,
+    money,
+    type = '',
+    param = '',
+    clientip = '',
+    customer_email = '',
+    email = '',
+    sign,
+  } = params;
 
   if (!pid || !out_trade_no || !notify_url || !name || !money || !sign) {
     return c.json({ code: -1, msg: '缺少必填参数' }, 400);
@@ -149,6 +175,7 @@ epayV1Routes.post('/mapi.php', async (c) => {
       epayType: type,
       notifyUrl: notify_url,
       returnUrl: return_url,
+      customerEmail: customer_email || email,
       param,
       clientIp: clientip || getClientIp(c),
     });

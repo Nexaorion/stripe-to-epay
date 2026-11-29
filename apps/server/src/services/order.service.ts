@@ -3,6 +3,7 @@ import type Stripe from 'stripe';
 import {
   calculateFees,
   fromMinorUnits,
+  normalizeOptionalEmail,
   toMinorUnits,
   type EpayProtocol,
   type FeeComparisonOp,
@@ -49,10 +50,12 @@ export async function createOrReuseOrder(params: {
   epayType: string;
   notifyUrl: string;
   returnUrl: string;
+  customerEmail?: string;
   param?: string;
   clientIp?: string;
 }) {
   const db = getDb();
+  const normalizedEmail = normalizeOptionalEmail(params.customerEmail);
   const [existing] = await db
     .select()
     .from(orders)
@@ -63,6 +66,19 @@ export async function createOrReuseOrder(params: {
       throw new Error('该商户订单号已支付，请勿重复下单');
     }
     if (existing.status === 'pending' && existing.expiresAt > new Date()) {
+      if (!existing.customerEmail && normalizedEmail) {
+        const [patched] = await db
+          .update(orders)
+          .set({
+            customerEmail: normalizedEmail,
+            stripeSessionId: null,
+            stripeClientSecretEnc: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(orders.id, existing.id))
+          .returning();
+        return patched!;
+      }
       return existing;
     }
   }
@@ -114,6 +130,7 @@ export async function createOrReuseOrder(params: {
         epayType: params.epayType,
         selectedMethodKey: matchedChannel?.stripePaymentMethodKey ?? null,
         name: params.name,
+        customerEmail: normalizedEmail,
         param: params.param ?? '',
         notifyUrl: params.notifyUrl,
         returnUrl: params.returnUrl,
@@ -148,6 +165,7 @@ export async function createOrReuseOrder(params: {
       epayType: params.epayType,
       selectedMethodKey: matchedChannel?.stripePaymentMethodKey ?? null,
       name: params.name,
+      customerEmail: normalizedEmail,
       param: params.param ?? '',
       notifyUrl: params.notifyUrl,
       returnUrl: params.returnUrl,
@@ -283,6 +301,8 @@ export async function ensureStripeCheckoutSession(
   const orderExpireEpoch = Math.floor(order.expiresAt.getTime() / 1000);
   const stripeExpiresAt = Math.max(minExpireEpoch, Math.min(orderExpireEpoch, Math.floor(Date.now() / 1000) + 23 * 3600));
 
+  const lockedEmail = normalizeOptionalEmail(order.customerEmail);
+
   const sessionParams: Stripe.Checkout.SessionCreateParams = {
     ui_mode: 'elements',
     mode: 'payment',
@@ -293,17 +313,20 @@ export async function ensureStripeCheckoutSession(
     billing_address_collection: settings.billingAddressCollection,
     automatic_tax: { enabled: settings.automaticTaxEnabled },
     integration_identifier: `stripe_epay_gw_${randomLetters(8)}`,
+    ...(lockedEmail ? { customer_email: lockedEmail } : {}),
     metadata: {
       order_id: order.id,
       trade_no: order.tradeNo,
       out_trade_no: order.outTradeNo,
       merchant_id: order.merchantId,
+      ...(lockedEmail ? { customer_email: lockedEmail } : {}),
     },
     payment_intent_data: {
       metadata: {
         order_id: order.id,
         trade_no: order.tradeNo,
         out_trade_no: order.outTradeNo,
+        ...(lockedEmail ? { customer_email: lockedEmail } : {}),
       },
       ...(settings.statementDescriptorSuffix
         ? { statement_descriptor_suffix: settings.statementDescriptorSuffix }

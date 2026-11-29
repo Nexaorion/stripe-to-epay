@@ -8,6 +8,7 @@ interface StatusRes {
   tradeNo: string;
   outTradeNo: string;
   name: string;
+  customerEmail?: string;
   status: string;
   payableAmountMinor: number;
   settlementCurrency: string;
@@ -102,6 +103,7 @@ onUnmounted(() => {
         </div>
         <div class="text-xs text-zinc-500 dark:text-zinc-400 space-y-1 mb-6">
           <div>商品：{{ info.name }}</div>
+          <div v-if="info.customerEmail" class="break-all">邮箱：{{ info.customerEmail }}</div>
           <div class="font-mono break-all">订单号：{{ info.outTradeNo }}</div>
         </div>
         <a

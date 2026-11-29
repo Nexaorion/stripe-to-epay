@@ -159,12 +159,23 @@ export const refundRequestSchema = z.object({
   reason: z.enum(['duplicate', 'fraudulent', 'requested_by_customer']).default('requested_by_customer'),
 });
 
+export const optionalCustomerEmailSchema = z.string().trim().max(254).email();
+
+export function normalizeOptionalEmail(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const parsed = optionalCustomerEmailSchema.safeParse(trimmed);
+  return parsed.success ? parsed.data : '';
+}
+
 export const simulateOrderSchema = z.object({
   merchantId: z.string().uuid(),
   name: z.string().trim().min(1).max(120).default('测试商品'),
   money: z.number().positive(),
   type: z.string().trim().max(32).default(''),
   protocol: z.enum(['v1', 'v2']).default('v1'),
+  customerEmail: z.string().trim().max(254).optional().default(''),
 });
 
 export type FeeRuleWriteInput = z.infer<typeof feeRuleWriteSchema>;

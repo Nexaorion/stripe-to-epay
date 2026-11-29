@@ -1,4 +1,4 @@
-import { siteIconSchema, siteSettingsSchema } from '@stripe-to-epay/shared';
+import { normalizeOptionalEmail, siteIconSchema, siteSettingsSchema } from '@stripe-to-epay/shared';
 import { describe, expect, it } from 'vitest';
 import { createApp, injectSiteBrandingHtml } from './app.js';
 import { decryptSecret, encryptSecret, sha256Hex } from './lib/crypto.js';
@@ -120,5 +120,19 @@ describe('site branding title and dark/light icons', () => {
     });
     expect(singleHtml).toContain('<link rel="icon" href="https://cdn.example.com/icon.png" />');
     expect(singleHtml).not.toContain('prefers-color-scheme');
+  });
+});
+
+describe('customer email normalization', () => {
+  it('accepts valid emails with trimming and safely downgrades empty or malformed inputs', () => {
+    expect(normalizeOptionalEmail('  user+tag@example.com  ')).toBe('user+tag@example.com');
+    expect(normalizeOptionalEmail('Alice.Smith@sub.domain.co')).toBe('Alice.Smith@sub.domain.co');
+    expect(normalizeOptionalEmail('')).toBe('');
+    expect(normalizeOptionalEmail('   ')).toBe('');
+    expect(normalizeOptionalEmail(undefined)).toBe('');
+    expect(normalizeOptionalEmail(null)).toBe('');
+    expect(normalizeOptionalEmail('not-an-email')).toBe('');
+    expect(normalizeOptionalEmail('bad email@example.com')).toBe('');
+    expect(normalizeOptionalEmail(`${'a'.repeat(250)}@example.com`)).toBe('');
   });
 });
