@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import {
-  loadStripe,
-  type Appearance,
-  type Stripe,
-  type StripeCheckoutElementsSdk,
-  type StripeCheckoutLoadActionsSuccess,
-  type StripeCheckoutSession,
-  type StripeCurrencySelectorElement,
-  type StripeCheckoutExpressCheckoutElement,
-  type StripePaymentElement,
+import type {
+  Appearance,
+  Stripe,
+  StripeAddressElement,
+  StripeCheckoutElementsSdk,
+  StripeCheckoutLoadActionsSuccess,
+  StripeCheckoutSession,
+  StripeCurrencySelectorElement,
+  StripeCheckoutExpressCheckoutElement,
+  StripePaymentElement,
 } from '@stripe/stripe-js';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -16,6 +16,7 @@ import { formatMinorMoney } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
 import BrandMark from '../../components/ui/BrandMark.vue';
 import { useTheme } from '../../composables/useTheme';
+import { loadConfiguredStripe } from '../../lib/stripe-loader';
 
 interface CashierResponse {
   siteName: string;
@@ -49,6 +50,12 @@ interface CashierResponse {
     appearanceTheme: 'stripe' | 'night' | 'flat';
     accentColor: string;
     mode: 'test' | 'live';
+    advancedFraudSignalsEnabled: boolean;
+    showFraudPrivacyNotice: boolean;
+    billingAddressCollection: 'auto' | 'required';
+    automaticTaxEnabled: boolean;
+    nameCollectionEnabled: boolean;
+    phoneNumberCollectionEnabled: boolean;
   };
 }
 
@@ -337,12 +344,19 @@ const errorMessage = ref('');
 const paymentError = ref('');
 const email = ref('');
 const emailError = ref('');
+const individualName = ref('');
+const nameError = ref('');
+const phoneNumber = ref('');
+const phoneError = ref('');
 const data = ref<CashierResponse | null>(null);
 const liveTotalText = ref<string>('');
 const hasExpressMethods = ref(false);
 const remainingSeconds = ref(0);
 
 const emailInputEl = ref<HTMLInputElement | null>(null);
+const nameInputEl = ref<HTMLInputElement | null>(null);
+const phoneInputEl = ref<HTMLInputElement | null>(null);
+const billingAddressMountEl = ref<HTMLElement | null>(null);
 const paymentMountEl = ref<HTMLElement | null>(null);
 const currencyMountEl = ref<HTMLElement | null>(null);
 const expressMountEl = ref<HTMLElement | null>(null);
@@ -350,6 +364,7 @@ const expressMountEl = ref<HTMLElement | null>(null);
 let stripeInstance: Stripe | null = null;
 let checkoutSdk: StripeCheckoutElementsSdk | null = null;
 let checkoutActions: StripeCheckoutLoadActionsSuccess | null = null;
+let billingAddressElement: StripeAddressElement | null = null;
 let paymentElement: StripePaymentElement | null = null;
 let currencyElement: StripeCurrencySelectorElement | null = null;
 let expressElement: StripeCheckoutExpressCheckoutElement | null = null;
@@ -380,11 +395,16 @@ const isCurrencyConverted = computed(() => {
 });
 
 const isEmailLocked = computed(() => Boolean(data.value?.order.customerEmail));
+const shouldMountBillingAddress = computed(() =>
+  Boolean(data.value?.stripe.billingAddressCollection === 'required' || data.value?.stripe.automaticTaxEnabled),
+);
 
 function unmountElements() {
+  billingAddressElement?.unmount();
   paymentElement?.unmount();
   currencyElement?.unmount();
   expressElement?.unmount();
+  billingAddressElement = null;
   paymentElement = null;
   currencyElement = null;
   expressElement = null;
@@ -396,6 +416,8 @@ function unmountElements() {
   hasExpressMethods.value = false;
   liveTotalText.value = '';
   emailError.value = '';
+  nameError.value = '';
+  phoneError.value = '';
 }
 
 function syncFromSession(session: StripeCheckoutSession) {
@@ -404,6 +426,12 @@ function syncFromSession(session: StripeCheckoutSession) {
   }
   if (session.email && !email.value) {
     email.value = session.email;
+  }
+  if (session.nameCollection?.individualName && !individualName.value) {
+    individualName.value = session.nameCollection.individualName;
+  }
+  if (session.phoneNumber && !phoneNumber.value) {
+    phoneNumber.value = session.phoneNumber;
   }
 }
 
@@ -423,7 +451,9 @@ async function mountStripeElements(payload: CashierResponse) {
 
   actionsLoading.value = true;
   if (!stripeInstance) {
-    stripeInstance = await loadStripe(payload.stripe.publishableKey);
+    stripeInstance = await loadConfiguredStripe(payload.stripe.publishableKey, {
+      advancedFraudSignals: payload.stripe.advancedFraudSignalsEnabled,
+    });
   }
   if (!stripeInstance) {
     paymentError.value = 'Stripe SDK 加载失败，请刷新重试';
@@ -471,6 +501,16 @@ async function mountStripeElements(payload: CashierResponse) {
       }
     });
     expressElement.mount(expressMountEl.value);
+  }
+
+  if (
+    (payload.stripe.billingAddressCollection === 'required' || payload.stripe.automaticTaxEnabled) &&
+    billingAddressMountEl.value
+  ) {
+    billingAddressElement = checkout.createBillingAddressElement({
+      display: { name: 'full' },
+    });
+    billingAddressElement.mount(billingAddressMountEl.value);
   }
 
   if (paymentMountEl.value) {
@@ -544,6 +584,45 @@ async function handleEmailBlur() {
   }
 }
 
+function extractActionError(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
+
+async function handleNameBlur() {
+  if (!data.value?.stripe.nameCollectionEnabled || !checkoutActions) return;
+  const trimmed = individualName.value.trim();
+  if (!trimmed) return;
+  if (checkoutActions.getSession().nameCollection?.individualName === trimmed) {
+    nameError.value = '';
+    return;
+  }
+  const res = await checkoutActions.updateIndividualName(trimmed);
+  if (res.type === 'error') {
+    nameError.value = extractActionError(res.error, '姓名格式无效');
+  } else {
+    nameError.value = '';
+  }
+}
+
+async function handlePhoneBlur() {
+  if (!data.value?.stripe.phoneNumberCollectionEnabled || !checkoutActions) return;
+  const trimmed = phoneNumber.value.trim();
+  if (!trimmed) return;
+  if (checkoutActions.getSession().phoneNumber === trimmed) {
+    phoneError.value = '';
+    return;
+  }
+  const res = await checkoutActions.updatePhoneNumber(trimmed);
+  if (res.type === 'error') {
+    phoneError.value = extractActionError(res.error, '联系电话格式无效');
+  } else {
+    phoneError.value = '';
+  }
+}
+
 async function handlePay() {
   if (!checkoutActions || submitting.value) return;
   const trimmedEmail = email.value.trim();
@@ -553,15 +632,51 @@ async function handlePay() {
     return;
   }
 
+  const requireName = Boolean(data.value?.stripe.nameCollectionEnabled);
+  const trimmedName = individualName.value.trim();
+  if (requireName && !trimmedName) {
+    nameError.value = '请输入持卡人或联系人姓名';
+    nameInputEl.value?.focus();
+    return;
+  }
+
+  const requirePhone = Boolean(data.value?.stripe.phoneNumberCollectionEnabled);
+  const trimmedPhone = phoneNumber.value.trim();
+  if (requirePhone && !trimmedPhone) {
+    phoneError.value = '请输入联系电话';
+    phoneInputEl.value?.focus();
+    return;
+  }
+
   submitting.value = true;
   paymentError.value = '';
   emailError.value = '';
+  nameError.value = '';
+  phoneError.value = '';
   try {
     if (!isEmailLocked.value && checkoutActions.getSession().email !== trimmedEmail) {
       const emailRes = await checkoutActions.updateEmail(trimmedEmail);
       if (emailRes.type === 'error') {
         emailError.value = emailRes.error.message;
         emailInputEl.value?.focus();
+        return;
+      }
+    }
+
+    if (requireName && checkoutActions.getSession().nameCollection?.individualName !== trimmedName) {
+      const nameRes = await checkoutActions.updateIndividualName(trimmedName);
+      if (nameRes.type === 'error') {
+        nameError.value = extractActionError(nameRes.error, '姓名格式无效');
+        nameInputEl.value?.focus();
+        return;
+      }
+    }
+
+    if (requirePhone && checkoutActions.getSession().phoneNumber !== trimmedPhone) {
+      const phoneRes = await checkoutActions.updatePhoneNumber(trimmedPhone);
+      if (phoneRes.type === 'error') {
+        phoneError.value = extractActionError(phoneRes.error, '联系电话格式无效');
+        phoneInputEl.value?.focus();
         return;
       }
     }
@@ -772,6 +887,58 @@ onUnmounted(() => {
               </p>
             </div>
 
+            <div
+              v-if="data.stripe.nameCollectionEnabled || data.stripe.phoneNumberCollectionEnabled"
+              class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-4"
+            >
+              <div v-if="data.stripe.nameCollectionEnabled" class="min-w-0">
+                <label for="checkout-name" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  姓名 <span class="text-red-500">*</span>
+                </label>
+                <input
+                  id="checkout-name"
+                  ref="nameInputEl"
+                  v-model="individualName"
+                  type="text"
+                  autocomplete="name"
+                  placeholder="张三 / Full Name"
+                  class="input-base !h-10"
+                  :class="nameError ? '!border-red-400 dark:!border-red-700' : ''"
+                  :disabled="submitting"
+                  @input="nameError = ''"
+                  @blur="handleNameBlur"
+                />
+                <p v-if="nameError" class="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                  {{ nameError }}
+                </p>
+              </div>
+              <div v-if="data.stripe.phoneNumberCollectionEnabled" class="min-w-0">
+                <label for="checkout-phone" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  联系电话 <span class="text-red-500">*</span>
+                </label>
+                <input
+                  id="checkout-phone"
+                  ref="phoneInputEl"
+                  v-model="phoneNumber"
+                  type="tel"
+                  autocomplete="tel"
+                  placeholder="+86 138 0000 0000"
+                  class="input-base !h-10"
+                  :class="phoneError ? '!border-red-400 dark:!border-red-700' : ''"
+                  :disabled="submitting"
+                  @input="phoneError = ''"
+                  @blur="handlePhoneBlur"
+                />
+                <p v-if="phoneError" class="mt-1.5 text-xs text-red-600 dark:text-red-400">
+                  {{ phoneError }}
+                </p>
+              </div>
+            </div>
+
+            <div v-show="shouldMountBillingAddress" class="mb-4">
+              <div ref="billingAddressMountEl" />
+            </div>
+
             <div class="relative min-h-48">
               <div
                 v-if="!paymentElementReady"
@@ -826,6 +993,22 @@ onUnmounted(() => {
               <span class="i-lucide-lock text-3" />
               <span>由 Stripe 安全加密处理</span>
             </div>
+
+            <p
+              v-if="data.stripe.advancedFraudSignalsEnabled && data.stripe.showFraudPrivacyNotice"
+              class="mt-2.5 text-[11px] leading-relaxed text-center text-zinc-400 dark:text-zinc-500"
+            >
+              本页面启用 Stripe Radar 高级欺诈检测，Stripe 会收集设备与交互安全特征以保护交易安全。查看
+              <a
+                href="https://stripe.com/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="underline underline-offset-2 hover:text-zinc-600 dark:hover:text-zinc-300"
+              >
+                Stripe 隐私政策
+              </a>
+              。
+            </p>
           </section>
         </div>
       </template>

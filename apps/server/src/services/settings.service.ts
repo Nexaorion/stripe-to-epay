@@ -42,6 +42,16 @@ export function getDefaultStripeSettings(): StoredStripeSettings {
     statementDescriptorSuffix: null,
     appearanceTheme: 'stripe',
     accentColor: '#0f172a',
+    advancedFraudSignalsEnabled: true,
+    showFraudPrivacyNotice: true,
+    customerCreation: 'if_required',
+    nameCollectionEnabled: false,
+    phoneNumberCollectionEnabled: false,
+    cardRequestThreeDSecure: 'automatic',
+    cardFundingTypesBlocked: [],
+    cardBrandsBlocked: [],
+    holdNotifyOnRadarReview: false,
+    autoRefundOnEarlyFraudWarning: false,
   };
 }
 
@@ -103,6 +113,8 @@ export async function saveStripeSettings(input: StripeSettingsInput): Promise<St
   const merged: StoredStripeSettings = {
     ...existing,
     ...input,
+    cardFundingTypesBlocked: [...new Set(input.cardFundingTypesBlocked ?? existing.cardFundingTypesBlocked ?? [])],
+    cardBrandsBlocked: [...new Set(input.cardBrandsBlocked ?? existing.cardBrandsBlocked ?? [])],
     testSecretKey: resolveSecret(input.testSecretKey, existing.testSecretKey),
     testWebhookSecret: resolveSecret(input.testWebhookSecret, existing.testWebhookSecret),
     liveSecretKey: resolveSecret(input.liveSecretKey, existing.liveSecretKey),

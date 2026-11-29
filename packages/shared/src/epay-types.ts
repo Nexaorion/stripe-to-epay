@@ -6,11 +6,79 @@ export type OrderStatus =
   | 'refunded'
   | 'partial_refunded';
 
-export type NotifyStatus = 'pending' | 'success' | 'failed';
+export type NotifyStatus = 'pending' | 'success' | 'failed' | 'held';
 export type EpayProtocol = 'v1' | 'v2';
 export type ExchangeRateMode = 'passthrough' | 'fixed' | 'auto';
 export type StripeMode = 'test' | 'live';
 export type StripeAppearanceTheme = 'stripe' | 'night' | 'flat';
+export type RadarRiskLevel = 'normal' | 'elevated' | 'highest' | 'not_assessed' | 'unknown';
+export type StripeCustomerCreation = 'if_required' | 'always';
+export type StripeCardThreeDSecure = 'automatic' | 'any' | 'challenge';
+export type StripeCardFundingType = 'credit' | 'debit' | 'prepaid';
+export type StripeCardBrandBlock =
+  | 'visa'
+  | 'mastercard'
+  | 'american_express'
+  | 'discover_global_network';
+
+export interface OrderRadarSnapshot {
+  outcome?: {
+    type?: string | null;
+    reason?: string | null;
+    riskLevel?: string | null;
+    riskScore?: number | null;
+    networkStatus?: string | null;
+    sellerMessage?: string | null;
+    rule?: string | null;
+  };
+  card?: {
+    brand?: string | null;
+    last4?: string | null;
+    funding?: string | null;
+    country?: string | null;
+    cvcCheck?: string | null;
+    addressLine1Check?: string | null;
+    addressPostalCodeCheck?: string | null;
+    threeDSecure?: {
+      result?: string | null;
+      authenticationFlow?: string | null;
+      version?: string | null;
+      eci?: string | null;
+    } | null;
+  };
+  review?: {
+    id: string;
+    open: boolean;
+    reason?: string | null;
+    closedReason?: string | null;
+    openedAt?: string | null;
+    closedAt?: string | null;
+  };
+  earlyFraudWarning?: {
+    id: string;
+    fraudType: string;
+    actionable: boolean;
+    createdAt: string;
+    autoRefunded?: boolean;
+  };
+  dispute?: {
+    id: string;
+    reason: string;
+    status: string;
+    amountMinor: number;
+    currency: string;
+    evidenceDueBy?: string | null;
+    createdAt: string;
+  };
+  lastFailure?: {
+    declineCode?: string | null;
+    networkDeclineCode?: string | null;
+    message?: string | null;
+    riskLevel?: string | null;
+    riskScore?: number | null;
+    at: string;
+  };
+}
 
 export interface StripeMethodCatalogItem {
   key: string;
@@ -52,4 +120,13 @@ export const NOTIFY_STATUS_LABELS: Record<NotifyStatus, string> = {
   pending: '待通知',
   success: '已通知',
   failed: '通知失败',
+  held: '风控暂缓',
+};
+
+export const RADAR_RISK_LEVEL_LABELS: Record<RadarRiskLevel, string> = {
+  normal: '正常',
+  elevated: '中风险',
+  highest: '高风险',
+  not_assessed: '未评估',
+  unknown: '未知',
 };

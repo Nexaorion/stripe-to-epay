@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { calculateFees, fromMinorUnits } from '@stripe-to-epay/shared';
 import { getDb } from '../db/index.js';
 import { merchants, orders, paymentChannelMappings } from '../db/schema.js';
+import { getClientIp } from '../middleware/admin-auth.js';
 import { buildMerchantReturnUrl } from '../services/notify.service.js';
 import {
   ensureStripeCheckoutSession,
@@ -10,6 +11,42 @@ import {
   syncOrderWithStripe,
 } from '../services/order.service.js';
 import { getSiteSettings, getStripeSettings } from '../services/settings.service.js';
+
+const cashierRateBuckets = new Map<string, { count: number; resetAt: number }>();
+let nextCashierBucketExpiry = Infinity;
+
+export function checkCashierRateLimit(key: string, limit: number, windowMs = 60_000): boolean {
+  const now = Date.now();
+  if (cashierRateBuckets.size > 0 && now >= nextCashierBucketExpiry) {
+    let minResetAt = Infinity;
+    for (const [k, b] of cashierRateBuckets.entries()) {
+      if (b.resetAt <= now) {
+        cashierRateBuckets.delete(k);
+      } else if (b.resetAt < minResetAt) {
+        minResetAt = b.resetAt;
+      }
+    }
+    nextCashierBucketExpiry = minResetAt;
+  }
+
+  const bucket = cashierRateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    const resetAt = now + windowMs;
+    cashierRateBuckets.set(key, { count: 1, resetAt });
+    if (resetAt < nextCashierBucketExpiry) {
+      nextCashierBucketExpiry = resetAt;
+    }
+    return true;
+  }
+  if (bucket.count >= limit) return false;
+  bucket.count += 1;
+  return true;
+}
+
+export function resetCashierRateLimits(): void {
+  cashierRateBuckets.clear();
+  nextCashierBucketExpiry = Infinity;
+}
 
 export const cashierRoutes = new Hono();
 
@@ -78,12 +115,23 @@ async function buildCashierPayload(order: typeof orders.$inferSelect, clientSecr
       appearanceTheme: stripeSettings.appearanceTheme,
       accentColor: stripeSettings.accentColor,
       mode: stripeSettings.mode,
+      advancedFraudSignalsEnabled: stripeSettings.advancedFraudSignalsEnabled,
+      showFraudPrivacyNotice: stripeSettings.showFraudPrivacyNotice,
+      billingAddressCollection: stripeSettings.billingAddressCollection,
+      automaticTaxEnabled: stripeSettings.automaticTaxEnabled,
+      nameCollectionEnabled: stripeSettings.nameCollectionEnabled,
+      phoneNumberCollectionEnabled: stripeSettings.phoneNumberCollectionEnabled,
     },
     paymentMethods,
   };
 }
 
 cashierRoutes.get('/api/cashier/:tradeNo', async (c) => {
+  const ip = getClientIp(c) || 'unknown';
+  if (!checkCashierRateLimit(`view:ip:${ip}`, 60)) {
+    return c.json({ error: '请求过于频繁，请稍后再试' }, 429);
+  }
+
   const tradeNo = c.req.param('tradeNo');
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.tradeNo, tradeNo));
@@ -91,9 +139,13 @@ cashierRoutes.get('/api/cashier/:tradeNo', async (c) => {
 
   if (order.status !== 'pending') {
     const [merchant] = await db.select().from(merchants).where(eq(merchants.id, order.merchantId));
-    const returnUrl = order.status === 'paid' && merchant ? buildMerchantReturnUrl(order, merchant) : null;
+    const radarReviewHeld = order.status === 'paid' && order.notifyStatus === 'held';
+    const returnUrl =
+      order.status === 'paid' && !radarReviewHeld && merchant
+        ? buildMerchantReturnUrl(order, merchant)
+        : null;
     const payload = await buildCashierPayload(order, null, '');
-    return c.json({ ...payload, merchantReturnUrl: returnUrl });
+    return c.json({ ...payload, merchantReturnUrl: returnUrl, radarReviewHeld });
   }
 
   try {
@@ -107,6 +159,14 @@ cashierRoutes.get('/api/cashier/:tradeNo', async (c) => {
 
 cashierRoutes.post('/api/cashier/:tradeNo/session', async (c) => {
   const tradeNo = c.req.param('tradeNo');
+  const ip = getClientIp(c) || 'unknown';
+  if (
+    !checkCashierRateLimit(`session:ip:${ip}`, 15) ||
+    !checkCashierRateLimit(`session:order:${tradeNo}`, 10)
+  ) {
+    return c.json({ error: '请求过于频繁，请稍后再试' }, 429);
+  }
+
   const body = (await c.req.json().catch(() => ({}))) as { selectedMethodKey?: string | null };
   const db = getDb();
   const [order] = await db.select().from(orders).where(eq(orders.tradeNo, tradeNo));
@@ -139,8 +199,11 @@ cashierRoutes.get('/api/cashier/:tradeNo/status', async (c) => {
   }
 
   const [merchant] = await db.select().from(merchants).where(eq(merchants.id, order.merchantId));
+  const radarReviewHeld = order.status === 'paid' && order.notifyStatus === 'held';
   const merchantReturnUrl =
-    order.status === 'paid' && merchant ? buildMerchantReturnUrl(order, merchant) : null;
+    order.status === 'paid' && !radarReviewHeld && merchant
+      ? buildMerchantReturnUrl(order, merchant)
+      : null;
 
   return c.json({
     tradeNo: order.tradeNo,
@@ -153,6 +216,7 @@ cashierRoutes.get('/api/cashier/:tradeNo/status', async (c) => {
     settlementCurrency: order.settlementCurrency,
     adaptiveCurrency: order.adaptiveCurrency,
     adaptiveAmountMinor: order.adaptiveAmountMinor,
+    radarReviewHeld,
     merchantReturnUrl,
   });
 });

@@ -4,6 +4,8 @@ import { onMounted, reactive, ref } from 'vue';
 import {
   STRIPE_PAYMENT_METHOD_CATALOG,
   SUPPORTED_CURRENCIES,
+  type StripeCardBrandBlock,
+  type StripeCardFundingType,
   type StripeSettingsInput,
 } from '@stripe-to-epay/shared';
 import { api } from '../../api/client';
@@ -79,7 +81,74 @@ const form = reactive<StripeSettingsInput>({
   statementDescriptorSuffix: null,
   appearanceTheme: 'stripe',
   accentColor: '#0f172a',
+  advancedFraudSignalsEnabled: true,
+  showFraudPrivacyNotice: true,
+  customerCreation: 'if_required',
+  nameCollectionEnabled: false,
+  phoneNumberCollectionEnabled: false,
+  cardRequestThreeDSecure: 'automatic',
+  cardFundingTypesBlocked: [],
+  cardBrandsBlocked: [],
+  holdNotifyOnRadarReview: false,
+  autoRefundOnEarlyFraudWarning: false,
 });
+
+const customerCreationOptions = [
+  { value: 'if_required', label: '按需创建（默认，兼容最小受限密钥）' },
+  { value: 'always', label: '始终创建 Customer（推荐，增强跨订单关联风控）' },
+];
+const threeDsOptions = [
+  { value: 'automatic', label: '自动（Stripe SCA 与 Radar 智能决策，推荐）' },
+  { value: 'any', label: '始终请求 3DS（优先无感 Frictionless）' },
+  { value: 'challenge', label: '强制 3DS 挑战（高风控，要求持卡人验证）' },
+];
+const fundingBlockOptions: Array<{ key: StripeCardFundingType; label: string; desc: string }> = [
+  { key: 'prepaid', label: '屏蔽预付卡 (Prepaid)', desc: '常见高拒付/一次性虚拟卡来源' },
+  { key: 'debit', label: '屏蔽借记卡 (Debit)', desc: '仅特殊业务需要时启用' },
+  { key: 'credit', label: '屏蔽信用卡 (Credit)', desc: '仅特殊业务需要时启用' },
+];
+const brandBlockOptions: Array<{ key: StripeCardBrandBlock; label: string }> = [
+  { key: 'visa', label: 'Visa' },
+  { key: 'mastercard', label: 'Mastercard' },
+  { key: 'american_express', label: 'American Express' },
+  { key: 'discover_global_network', label: 'Discover / 银联 / JCB / Diners' },
+];
+
+function isFundingBlocked(key: StripeCardFundingType) {
+  return form.cardFundingTypesBlocked.includes(key);
+}
+
+function toggleFundingBlocked(key: StripeCardFundingType, blocked: boolean) {
+  if (blocked) {
+    if (!form.cardFundingTypesBlocked.includes(key)) {
+      if (form.cardFundingTypesBlocked.length >= 2) {
+        toast.error('不能同时屏蔽全部银行卡类型');
+        return;
+      }
+      form.cardFundingTypesBlocked = [...form.cardFundingTypesBlocked, key];
+    }
+  } else {
+    form.cardFundingTypesBlocked = form.cardFundingTypesBlocked.filter((k) => k !== key);
+  }
+}
+
+function isBrandBlocked(key: StripeCardBrandBlock) {
+  return form.cardBrandsBlocked.includes(key);
+}
+
+function toggleBrandBlocked(key: StripeCardBrandBlock, blocked: boolean) {
+  if (blocked) {
+    if (!form.cardBrandsBlocked.includes(key)) {
+      if (form.cardBrandsBlocked.length >= 3) {
+        toast.error('不能同时屏蔽全部卡组织');
+        return;
+      }
+      form.cardBrandsBlocked = [...form.cardBrandsBlocked, key];
+    }
+  } else {
+    form.cardBrandsBlocked = form.cardBrandsBlocked.filter((k) => k !== key);
+  }
+}
 
 const currencyOptions = SUPPORTED_CURRENCIES.map((c) => ({ value: c.code, label: c.name }));
 const modeOptions = [
@@ -282,7 +351,7 @@ onMounted(loadAll);
 
     <TabsRoot v-else default-value="keys" class="space-y-4 sm:space-y-5">
       <TabsList
-        class="grid grid-cols-2 sm:inline-flex w-full sm:w-auto p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 gap-1"
+        class="flex flex-wrap sm:inline-flex w-full sm:w-auto p-1 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800 gap-1"
       >
         <TabsTrigger
           value="keys"
@@ -307,6 +376,12 @@ onMounted(loadAll);
           class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm whitespace-nowrap"
         >
           收银台与高级
+        </TabsTrigger>
+        <TabsTrigger
+          value="radar"
+          class="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border-0 bg-transparent cursor-pointer text-zinc-600 dark:text-zinc-400 data-[state=active]:bg-white dark:data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-900 dark:data-[state=active]:text-zinc-100 data-[state=active]:shadow-sm whitespace-nowrap"
+        >
+          Radar 风控
         </TabsTrigger>
       </TabsList>
 
@@ -629,6 +704,147 @@ onMounted(loadAll);
           </UiInfoBox>
         </div>
       </TabsContent>
+
+      <TabsContent value="radar" class="space-y-5">
+        <div class="card-surface p-4 sm:p-5 space-y-4">
+          <div class="text-sm font-semibold">1. 高级欺诈检测（Stripe.js / hCaptcha）</div>
+          <UiInfoBox tone="info">
+            本网关采用 Stripe 官方推荐的 Checkout Sessions + Elements 架构，开启后将在收银台与入口页自动加载 Stripe.js 采集设备指纹、交互行为与内置 hCaptcha 风控信号（已位于 Stripe 风险因子最高完整度层级，无需再单独调用 Radar Sessions API）。
+          </UiInfoBox>
+          <div class="flex items-center justify-between gap-3 pt-1">
+            <FieldLabel
+              label="启用 Stripe.js 高级欺诈检测信号 (advancedFraudSignals)"
+              tip="开启后允许 Stripe.js 与 m.stripe.com / m.stripe.network / hCaptcha 通信以大幅提升卡测试与盗刷识别率。"
+              class="mb-0! min-w-0"
+            />
+            <UiSwitch v-model="form.advancedFraudSignalsEnabled" />
+          </div>
+          <div class="flex items-center justify-between gap-3">
+            <FieldLabel
+              label="收银台底部展示防欺诈隐私说明"
+              tip="按 Stripe 合规建议向买家告知设备防欺诈信号采集并附带 Stripe 隐私政策链接。"
+              class="mb-0! min-w-0"
+            />
+            <UiSwitch v-model="form.showFraudPrivacyNotice" />
+          </div>
+        </div>
+
+        <div class="card-surface p-4 sm:p-5 space-y-4">
+          <div class="text-sm font-semibold">2. 客户风险因子采集</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="min-w-0">
+              <FieldLabel
+                label="Stripe Customer 创建策略"
+                tip="开启「始终创建」后 Radar 可关联同一客户的跨订单与跨支付方式历史行为；请先确保受限密钥 (rk_) 具备 Customers: Write 权限。"
+              />
+              <UiSelect v-model="form.customerCreation" :options="customerCreationOptions" />
+            </div>
+            <div class="min-w-0">
+              <FieldLabel
+                label="账单地址采集 (AVS)"
+                tip="设为强制收集时，收银台会自动挂载 BillingAddress Element 采集完整账单地址用于 AVS 核验。"
+              />
+              <UiSelect v-model="form.billingAddressCollection" :options="billingOptions" />
+            </div>
+          </div>
+          <UiInfoBox v-if="form.customerCreation === 'always'" tone="warn">
+            若使用受限密钥 (rk_)，请确保已授予 <span class="font-mono">Customers: Write</span> 权限，否则创建结账会话会失败。
+          </UiInfoBox>
+          <div class="space-y-3 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+            <div class="flex items-center justify-between gap-3">
+              <FieldLabel
+                label="采集买家姓名 (Name Collection)"
+                tip="在收银台要求填写个人姓名并传给 Checkout Session，提升 Radar 身份特征匹配率。"
+                class="mb-0! min-w-0"
+              />
+              <UiSwitch v-model="form.nameCollectionEnabled" />
+            </div>
+            <div class="flex items-center justify-between gap-3">
+              <FieldLabel
+                label="采集买家联系电话 (Phone Collection)"
+                tip="在收银台要求填写手机号并传给 Checkout Session，增强争议证据与风控模型输入。"
+                class="mb-0! min-w-0"
+              />
+              <UiSwitch v-model="form.phoneNumberCollectionEnabled" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card-surface p-4 sm:p-5 space-y-4">
+          <div class="text-sm font-semibold">3. 银行卡 3D Secure 与高风险卡种限制</div>
+          <div class="max-w-lg">
+            <FieldLabel
+              label="3D Secure (3DS) 验证策略"
+              tip="推荐保留「自动」，由 Stripe SCA 引擎结合 Radar 风险分动态触发；高拒付风险场景可切换为 any 或 challenge。"
+            />
+            <UiSelect v-model="form.cardRequestThreeDSecure" :options="threeDsOptions" />
+          </div>
+          <div class="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
+            <FieldLabel
+              label="按银行卡资金类型屏蔽"
+              tip="通过 payment_method_options.card.restrictions 实时拦截特定卡种（不影响 Link 钱包）。"
+            />
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div
+                v-for="item in fundingBlockOptions"
+                :key="item.key"
+                class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-zinc-200/80 dark:border-zinc-800 min-w-0"
+              >
+                <div class="min-w-0">
+                  <div class="text-xs font-medium truncate">{{ item.label }}</div>
+                  <div class="text-[11px] text-zinc-400 truncate">{{ item.desc }}</div>
+                </div>
+                <UiSwitch
+                  :model-value="isFundingBlocked(item.key)"
+                  @update:model-value="(v) => toggleFundingBlocked(item.key, v)"
+                />
+              </div>
+            </div>
+          </div>
+          <div class="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-2.5">
+            <FieldLabel label="按卡组织屏蔽" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div
+                v-for="item in brandBlockOptions"
+                :key="item.key"
+                class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-zinc-200/80 dark:border-zinc-800 min-w-0"
+              >
+                <span class="text-xs font-medium truncate">{{ item.label }}</span>
+                <UiSwitch
+                  :model-value="isBrandBlocked(item.key)"
+                  @update:model-value="(v) => toggleBrandBlocked(item.key, v)"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-surface p-4 sm:p-5 space-y-3.5">
+          <div class="text-sm font-semibold">4. 审核与早期欺诈预警 (EFW) 自动化</div>
+          <div class="flex items-center justify-between gap-3">
+            <FieldLabel
+              label="Radar 人工审核期间暂缓下发商户回调"
+              tip="开启后，若支付触发 Stripe Radar Review（人工审核），网关将先标记为「风控暂缓」，待你在 Stripe Dashboard 或本后台批准放行后再向商户发货回调。"
+              class="mb-0! min-w-0"
+            />
+            <UiSwitch v-model="form.holdNotifyOnRadarReview" />
+          </div>
+          <UiInfoBox v-if="form.holdNotifyOnRadarReview" tone="warn">
+            请务必在 Stripe Webhook 订阅 <span class="font-mono">review.opened</span> 与 <span class="font-mono">review.closed</span> 事件，并在受限密钥中授予 <span class="font-mono">Reviews: Write</span> 与 <span class="font-mono">Charges: Read</span>，以便审核通过后自动放行发货。
+          </UiInfoBox>
+          <div class="flex items-center justify-between gap-3 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+            <FieldLabel
+              label="收到早期欺诈预警 (EFW) 时自动欺诈退款"
+              tip="开启后，收到 actionable=true 的 radar.early_fraud_warning.created 事件时，自动以 fraudulent 原因发起全额原路退款，尽量避免演变为正式拒付 (Chargeback) 与罚金。"
+              class="mb-0! min-w-0"
+            />
+            <UiSwitch v-model="form.autoRefundOnEarlyFraudWarning" />
+          </div>
+          <UiInfoBox v-if="form.autoRefundOnEarlyFraudWarning" tone="warn">
+            请确保在 Stripe Webhook 中订阅 <span class="font-mono">radar.early_fraud_warning.created</span>；开启后将自动向高危预警订单全额退款（含买家手续费）。
+          </UiInfoBox>
+        </div>
+      </TabsContent>
     </TabsRoot>
 
     <UiDialog v-model:open="channelDialogOpen" :title="editingChannelId ? '编辑通道映射' : '新增通道映射'">
@@ -671,30 +887,44 @@ onMounted(loadAll);
     <UiDialog v-model:open="guideDialogOpen" title="Stripe 密钥与 Webhook 配置清单" max-width-class="max-w-xl">
       <div class="space-y-4 text-sm">
         <div class="space-y-1.5">
-          <div class="font-semibold">1. 受限密钥 (rk_) 最小权限</div>
+          <div class="font-semibold">1. 受限密钥 (rk_) 权限</div>
           <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 overflow-x-auto">
             <div class="whitespace-nowrap">Checkout Sessions ............... Write</div>
             <div class="whitespace-nowrap">PaymentIntents .................. Read</div>
             <div class="whitespace-nowrap">Payment Method Configurations ... Read</div>
-            <div class="whitespace-nowrap">Charges (含 Refunds) ............ Write</div>
+            <div class="whitespace-nowrap">Charges (含 Refunds/Radar) ...... Write (含 Read 可读取 Radar 评分)</div>
+            <div class="whitespace-nowrap">Customers (始终创建客户时) ...... Write (可选)</div>
+            <div class="whitespace-nowrap">Reviews (后台审核放行时) ........ Write (可选)</div>
             <div class="whitespace-nowrap">Balance (可选) .................. Read</div>
           </div>
         </div>
 
         <div class="space-y-1.5">
-          <div class="font-semibold">2. Webhook 地址与必选事件</div>
+          <div class="font-semibold">2. Webhook 地址与订阅事件</div>
           <div class="flex gap-1.5">
             <input readonly :value="webhookUrl" class="input-base flex-1 min-w-0 font-mono text-xs" />
             <button type="button" class="btn-secondary px-2.5 shrink-0" aria-label="复制 Webhook 地址" @click="copyWebhookUrl">
               <span class="i-lucide-copy text-3.5" />
             </button>
           </div>
+          <div class="text-xs text-zinc-500 dark:text-zinc-400">必选核心事件（5 个）：</div>
           <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 break-all">
             <div>checkout.session.completed</div>
             <div>checkout.session.async_payment_succeeded</div>
             <div>checkout.session.async_payment_failed</div>
             <div>checkout.session.expired</div>
             <div>charge.refunded</div>
+          </div>
+          <div class="text-xs text-zinc-500 dark:text-zinc-400 pt-1">推荐 Radar 风控与争议事件（8 个）：</div>
+          <div class="text-xs text-zinc-600 dark:text-zinc-300 space-y-1 font-mono bg-zinc-50 dark:bg-zinc-950 p-3 rounded-lg border border-zinc-200/70 dark:border-zinc-800 break-all">
+            <div>payment_intent.payment_failed</div>
+            <div>review.opened</div>
+            <div>review.closed</div>
+            <div>radar.early_fraud_warning.created</div>
+            <div>radar.early_fraud_warning.updated</div>
+            <div>charge.dispute.created</div>
+            <div>charge.dispute.updated</div>
+            <div>charge.dispute.closed</div>
           </div>
         </div>
 

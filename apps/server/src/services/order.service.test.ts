@@ -3,11 +3,14 @@ import { feeRules, merchants, orders, paymentChannelMappings } from '../db/schem
 
 const state = vi.hoisted(() => ({
   orderRow: null as any,
+  merchantRow: { pid: '1001', name: 'Test Merchant' } as any,
   updateHistory: [] as Array<Record<string, unknown>>,
   expireMock: vi.fn<(id: string) => Promise<unknown>>(),
   retrieveMock: vi.fn<(id: string) => Promise<unknown>>(),
   createSessionMock: vi.fn<(params: Record<string, unknown>) => Promise<unknown>>(),
   paymentIntentsRetrieveMock: vi.fn<(id: string, opts?: unknown) => Promise<unknown>>(),
+  dispatchNotifyMock: vi.fn<(orderId: string) => Promise<unknown>>(),
+  stripeSettingsOverride: {} as Record<string, unknown>,
 }));
 
 vi.mock('../lib/crypto.js', () => ({
@@ -35,6 +38,11 @@ vi.mock('../db/index.js', () => ({
           return {
             orderBy: async () => [],
             then: (resolve: (rows: unknown[]) => void) => resolve([]),
+          };
+        }
+        if (table === merchants) {
+          return {
+            where: async () => (state.merchantRow ? [state.merchantRow] : []),
           };
         }
         return {
@@ -83,6 +91,15 @@ vi.mock('../lib/stripe-client.js', () => ({
       billingAddressCollection: 'auto',
       automaticTaxEnabled: false,
       statementDescriptorSuffix: null,
+      customerCreation: 'if_required',
+      nameCollectionEnabled: false,
+      phoneNumberCollectionEnabled: false,
+      cardRequestThreeDSecure: 'automatic',
+      cardFundingTypesBlocked: [],
+      cardBrandsBlocked: [],
+      holdNotifyOnRadarReview: false,
+      autoRefundOnEarlyFraudWarning: false,
+      ...state.stripeSettingsOverride,
     },
     creds: {
       publishableKey: 'pk_test_123',
@@ -110,10 +127,14 @@ vi.mock('./settings.service.js', () => ({
 }));
 
 vi.mock('./notify.service.js', () => ({
-  dispatchMerchantNotify: async () => ({ succeeded: true, responseBody: 'success' }),
+  dispatchMerchantNotify: (orderId: string) => state.dispatchNotifyMock(orderId),
 }));
 
-import { createOrReuseOrder, ensureStripeCheckoutSession } from './order.service.js';
+import {
+  createOrReuseOrder,
+  ensureStripeCheckoutSession,
+  markOrderPaidFromStripeSession,
+} from './order.service.js';
 
 const testMerchant = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -161,6 +182,12 @@ function makePendingOrder(overrides: Partial<typeof orders.$inferSelect> = {}) {
     stripePaymentMethodType: null,
     adaptiveCurrency: null,
     adaptiveAmountMinor: null,
+    radarRiskLevel: null,
+    radarRiskScore: null,
+    radarReviewStatus: null,
+    radarEarlyFraudWarning: false,
+    disputeStatus: null,
+    radarSnapshot: {},
     status: 'pending',
     refundedAmountMinor: 0,
     paidAt: null,
@@ -178,6 +205,8 @@ describe('order session retirement on retry', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.updateHistory = [];
+    state.stripeSettingsOverride = {};
+    state.dispatchNotifyMock.mockResolvedValue({ succeeded: true, responseBody: 'success' });
     state.orderRow = makePendingOrder();
     state.createSessionMock.mockResolvedValue({
       id: 'cs_test_new',
@@ -306,5 +335,164 @@ describe('order session retirement on retry', () => {
 
     expect(state.orderRow.status).toBe('paid');
     expect(state.createSessionMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Radar risk-factor collection and charge outcome extraction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.updateHistory = [];
+    state.stripeSettingsOverride = {};
+    state.dispatchNotifyMock.mockResolvedValue({ succeeded: true, responseBody: 'success' });
+    state.orderRow = makePendingOrder({
+      stripeSessionId: null,
+      stripeClientSecretEnc: null,
+      clientIp: '203.0.113.42',
+      customerEmail: 'buyer@example.com',
+    });
+    state.createSessionMock.mockResolvedValue({
+      id: 'cs_test_radar',
+      client_secret: 'cs_test_radar_secret',
+    });
+  });
+
+  it('passes customer_creation, name/phone collection, 3DS, card restrictions, and Radar metadata', async () => {
+    state.stripeSettingsOverride = {
+      customerCreation: 'always',
+      nameCollectionEnabled: true,
+      phoneNumberCollectionEnabled: true,
+      cardRequestThreeDSecure: 'challenge',
+      cardFundingTypesBlocked: ['prepaid'],
+      cardBrandsBlocked: ['american_express'],
+    };
+
+    await ensureStripeCheckoutSession(state.orderRow.id);
+
+    expect(state.createSessionMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer_creation: 'always',
+        name_collection: { individual: { enabled: true } },
+        phone_number_collection: { enabled: true },
+        payment_method_options: {
+          card: {
+            request_three_d_secure: 'challenge',
+            restrictions: {
+              brands_blocked: ['american_express'],
+              funding_types_blocked: ['prepaid'],
+            },
+          },
+        },
+        payment_intent_data: expect.objectContaining({
+          metadata: expect.objectContaining({
+            merchant_pid: '1001',
+            merchant_name: 'Test Merchant',
+            client_ip: '203.0.113.42',
+          }),
+        }),
+      }),
+    );
+  });
+
+  it('omits payment_method_options.card when card payment method is excluded', async () => {
+    state.stripeSettingsOverride = {
+      excludedPaymentMethodTypes: ['card'],
+      cardRequestThreeDSecure: 'challenge',
+      cardFundingTypesBlocked: ['prepaid'],
+    };
+
+    await ensureStripeCheckoutSession(state.orderRow.id);
+
+    const payload = state.createSessionMock.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload.payment_method_options).toBeUndefined();
+  });
+
+  it('extracts Radar risk score, 3DS, card checks, and holds notify on open review when enabled', async () => {
+    state.stripeSettingsOverride = {
+      holdNotifyOnRadarReview: true,
+    };
+    state.paymentIntentsRetrieveMock.mockResolvedValue({
+      id: 'pi_test_123',
+      payment_method: { type: 'card' },
+      latest_charge: {
+        id: 'ch_test_123',
+        outcome: {
+          type: 'manual_review',
+          reason: 'elevated_risk_level',
+          risk_level: 'elevated',
+          risk_score: 72,
+          network_status: 'approved_by_network',
+          seller_message: 'Stripe Radar placed this payment in review.',
+        },
+        review: {
+          id: 'prv_test_123',
+          open: true,
+          opened_reason: 'rule',
+          closed_reason: null,
+          created: 1_764_400_000,
+          reason: 'rule',
+        },
+        payment_method_details: {
+          card: {
+            brand: 'visa',
+            last4: '4242',
+            funding: 'credit',
+            country: 'US',
+            checks: {
+              cvc_check: 'pass',
+              address_line1_check: 'pass',
+              address_postal_code_check: 'pass',
+            },
+            three_d_secure: {
+              result: 'authenticated',
+              authentication_flow: 'challenge',
+              version: '2.2.0',
+              electronic_commerce_indicator: '05',
+            },
+          },
+        },
+      },
+    });
+
+    const paid = await markOrderPaidFromStripeSession({
+      id: 'cs_test_123',
+      payment_status: 'paid',
+      payment_intent: 'pi_test_123',
+      currency: 'usd',
+      amount_total: 1400,
+      metadata: { order_id: state.orderRow.id },
+    } as any);
+
+    expect(paid).toBe(true);
+    expect(state.orderRow.status).toBe('paid');
+    expect(state.orderRow.notifyStatus).toBe('held');
+    expect(state.orderRow.nextNotifyAt).toBeNull();
+    expect(state.orderRow.radarRiskLevel).toBe('elevated');
+    expect(state.orderRow.radarRiskScore).toBe(72);
+    expect(state.orderRow.radarReviewStatus).toBe('open');
+    expect(state.orderRow.radarSnapshot?.card?.threeDSecure?.eci).toBe('05');
+    expect(state.dispatchNotifyMock).not.toHaveBeenCalled();
+  });
+
+  it('gracefully falls back when restricted key cannot expand latest_charge', async () => {
+    state.paymentIntentsRetrieveMock
+      .mockRejectedValueOnce(new Error('Permission denied on charges'))
+      .mockResolvedValueOnce({
+        id: 'pi_test_fallback',
+        payment_method: { type: 'card' },
+      });
+
+    const paid = await markOrderPaidFromStripeSession({
+      id: 'cs_test_123',
+      payment_status: 'paid',
+      payment_intent: 'pi_test_fallback',
+      currency: 'usd',
+      amount_total: 1400,
+      metadata: { order_id: state.orderRow.id },
+    } as any);
+
+    expect(paid).toBe(true);
+    expect(state.orderRow.status).toBe('paid');
+    expect(state.orderRow.notifyStatus).toBe('pending');
+    expect(state.dispatchNotifyMock).toHaveBeenCalledWith(state.orderRow.id);
   });
 });

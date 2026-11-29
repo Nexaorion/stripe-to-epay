@@ -14,6 +14,7 @@ interface StatusRes {
   settlementCurrency: string;
   adaptiveCurrency: string | null;
   adaptiveAmountMinor: number | null;
+  radarReviewHeld?: boolean;
   merchantReturnUrl: string | null;
 }
 
@@ -53,7 +54,7 @@ async function poll() {
     info.value = res;
     if (res.status === 'paid') {
       stopPolling();
-      if (res.merchantReturnUrl) {
+      if (!res.radarReviewHeld && res.merchantReturnUrl) {
         startRedirect(res.merchantReturnUrl);
       }
     } else if (res.status === 'failed' || res.status === 'expired' || attempts >= 20) {
@@ -89,6 +90,19 @@ onUnmounted(() => {
         <span class="i-lucide-loader-2 animate-spin text-4xl text-zinc-900 dark:text-zinc-100 mb-4" />
         <h1 class="text-lg font-semibold mb-1">正在确认支付结果</h1>
         <p class="text-sm text-zinc-500 dark:text-zinc-400">请稍候，系统正在与 Stripe 同步入账状态...</p>
+      </template>
+
+      <template v-else-if="info.status === 'paid' && info.radarReviewHeld">
+        <span class="i-lucide-shield-alert text-5xl text-amber-500 mb-3" />
+        <h1 class="text-xl font-semibold mb-2">支付已受理，正在进行安全核验</h1>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400 mb-4 leading-relaxed">
+          您的付款已成功授权，系统正在完成安全风控核验。核验通过后将自动通知商户为您发货，请稍候。
+        </p>
+        <div class="text-xs text-zinc-500 dark:text-zinc-400 space-y-1">
+          <div>商品：{{ info.name }}</div>
+          <div v-if="info.customerEmail" class="break-all">邮箱：{{ info.customerEmail }}</div>
+          <div class="font-mono break-all">订单号：{{ info.outTradeNo }}</div>
+        </div>
       </template>
 
       <template v-else-if="info.status === 'paid'">

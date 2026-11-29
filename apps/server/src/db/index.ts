@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS orders (
   stripe_payment_method_type TEXT,
   adaptive_currency TEXT,
   adaptive_amount_minor INTEGER,
+  radar_risk_level TEXT,
+  radar_risk_score INTEGER,
+  radar_review_status TEXT,
+  radar_early_fraud_warning BOOLEAN NOT NULL DEFAULT FALSE,
+  dispute_status TEXT,
+  radar_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
   status TEXT NOT NULL DEFAULT 'pending',
   refunded_amount_minor INTEGER NOT NULL DEFAULT 0,
   paid_at TIMESTAMPTZ,
@@ -218,6 +224,13 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 CREATE INDEX IF NOT EXISTS admin_audit_created_idx ON admin_audit_logs (created_at);
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_email TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS radar_risk_level TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS radar_risk_score INTEGER;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS radar_review_status TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS radar_early_fraud_warning BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS dispute_status TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS radar_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS orders_radar_review_idx ON orders (radar_review_status, radar_early_fraud_warning, dispute_status);
 `;
 
 export async function ensureDatabaseReady(): Promise<void> {

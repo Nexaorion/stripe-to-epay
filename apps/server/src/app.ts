@@ -6,6 +6,7 @@ import {
   isSelfRootRedirect,
   type PublicSiteBranding,
   type SiteSettingsInput,
+  type StripeSettingsInput,
 } from '@stripe-to-epay/shared';
 import { Hono } from 'hono';
 import { securityHeadersMiddleware } from './middleware/csp.js';
@@ -21,7 +22,7 @@ import { epayV1Routes } from './routes/epay-v1.routes.js';
 import { epayV2Routes } from './routes/epay-v2.routes.js';
 import { createSiteRoutes } from './routes/site.routes.js';
 import { webhookRoutes } from './routes/webhook.routes.js';
-import { buildPublicSiteBranding, getSiteSettings } from './services/settings.service.js';
+import { buildPublicSiteBranding, getSiteSettings, getStripeSettings } from './services/settings.service.js';
 
 const CASHIER_PAGE_REGEX = /^\/pay\/[^/]+(?:\/return)?\/?$/;
 
@@ -37,7 +38,7 @@ function escapeHtml(value: string): string {
 export function injectSiteBrandingHtml(
   html: string,
   branding: PublicSiteBranding,
-  options?: { adminBase?: string },
+  options?: { adminBase?: string; preloadStripeJs?: boolean; advancedFraudSignals?: boolean },
 ): string {
   const effectiveTitle = branding.siteTitle || branding.siteName || 'Stripe Epay Gateway';
   let result = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(effectiveTitle)}</title>`);
@@ -58,13 +59,20 @@ export function injectSiteBrandingHtml(
     );
   }
 
-  const metaTags = [
+  const headInjections = [
     `<meta name="se-root-mode" content="${escapeHtml(branding.rootPageMode || 'landing')}" />`,
   ];
   if (options?.adminBase) {
-    metaTags.push(`<meta name="se-admin-base" content="${escapeHtml(options.adminBase)}" />`);
+    headInjections.push(`<meta name="se-admin-base" content="${escapeHtml(options.adminBase)}" />`);
   }
-  result = result.replace(/<\/head>/i, () => `    ${metaTags.join('\n    ')}\n  </head>`);
+  if (options?.preloadStripeJs) {
+    const stripeJsSrc =
+      options.advancedFraudSignals === false
+        ? 'https://js.stripe.com/endive/stripe.js?advancedFraudSignals=false'
+        : 'https://js.stripe.com/endive/stripe.js';
+    headInjections.push(`<script async src="${stripeJsSrc}"></script>`);
+  }
+  result = result.replace(/<\/head>/i, () => `    ${headInjections.join('\n    ')}\n  </head>`);
 
   return result;
 }
@@ -72,9 +80,20 @@ export function injectSiteBrandingHtml(
 export function createApp(options?: {
   staticDir?: string;
   loadSiteSettings?: () => Promise<SiteSettingsInput>;
+  loadStripeSettings?: () => Promise<Pick<StripeSettingsInput, 'advancedFraudSignalsEnabled'>>;
 }) {
   const app = new Hono();
   const loadSiteSettings = options?.loadSiteSettings ?? getSiteSettings;
+  const loadStripeSettings = options?.loadStripeSettings ?? getStripeSettings;
+
+  async function resolveAdvancedFraudSignals(): Promise<boolean> {
+    try {
+      const stripeSettings = await loadStripeSettings();
+      return stripeSettings.advancedFraudSignalsEnabled !== false;
+    } catch {
+      return true;
+    }
+  }
 
   app.use('*', securityHeadersMiddleware);
 
@@ -143,13 +162,27 @@ export function createApp(options?: {
           c.header('X-Robots-Tag', 'noindex, nofollow');
           return c.html(injectSiteBrandingHtml(rawHtml, branding), 404);
         }
+        const advancedFraudSignals = await resolveAdvancedFraudSignals();
         c.header('Cache-Control', 'no-cache');
-        return c.html(injectSiteBrandingHtml(rawHtml, branding), 200);
+        return c.html(
+          injectSiteBrandingHtml(rawHtml, branding, {
+            preloadStripeJs: true,
+            advancedFraudSignals,
+          }),
+          200,
+        );
       }
 
       if (CASHIER_PAGE_REGEX.test(reqPath)) {
+        const advancedFraudSignals = await resolveAdvancedFraudSignals();
         c.header('X-Robots-Tag', 'noindex, nofollow');
-        return c.html(injectSiteBrandingHtml(rawHtml, branding), 200);
+        return c.html(
+          injectSiteBrandingHtml(rawHtml, branding, {
+            preloadStripeJs: true,
+            advancedFraudSignals,
+          }),
+          200,
+        );
       }
 
       if (isAdminPagePath(reqPath, site.adminPath)) {

@@ -1,3 +1,4 @@
+import type { OrderRadarSnapshot } from '@stripe-to-epay/shared';
 import {
   boolean,
   index,
@@ -64,6 +65,12 @@ export const orders = pgTable(
     stripePaymentMethodType: text('stripe_payment_method_type'),
     adaptiveCurrency: text('adaptive_currency'),
     adaptiveAmountMinor: integer('adaptive_amount_minor'),
+    radarRiskLevel: text('radar_risk_level'),
+    radarRiskScore: integer('radar_risk_score'),
+    radarReviewStatus: text('radar_review_status'),
+    radarEarlyFraudWarning: boolean('radar_early_fraud_warning').notNull().default(false),
+    disputeStatus: text('dispute_status'),
+    radarSnapshot: jsonb('radar_snapshot').$type<OrderRadarSnapshot>().notNull().default({}),
     status: text('status').notNull().default('pending'),
     refundedAmountMinor: integer('refunded_amount_minor').notNull().default(0),
     paidAt: timestamp('paid_at', { withTimezone: true }),
@@ -80,6 +87,11 @@ export const orders = pgTable(
     index('orders_status_created_idx').on(table.status, table.createdAt),
     index('orders_stripe_session_idx').on(table.stripeSessionId),
     index('orders_next_notify_idx').on(table.notifyStatus, table.nextNotifyAt),
+    index('orders_radar_review_idx').on(
+      table.radarReviewStatus,
+      table.radarEarlyFraudWarning,
+      table.disputeStatus,
+    ),
   ],
 );
 

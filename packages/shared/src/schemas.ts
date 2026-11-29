@@ -73,29 +73,66 @@ export const merchantWriteSchema = z.object({
   remark: z.string().trim().max(255).nullable().optional(),
 });
 
-export const stripeSettingsSchema = z.object({
-  mode: z.enum(['test', 'live']),
-  testPublishableKey: z.string().trim().optional(),
-  testSecretKey: z.string().trim().optional(),
-  testWebhookSecret: z.string().trim().optional(),
-  livePublishableKey: z.string().trim().optional(),
-  liveSecretKey: z.string().trim().optional(),
-  liveWebhookSecret: z.string().trim().optional(),
-  inputCurrency: z.string().trim().min(3).max(3).toLowerCase(),
-  settlementCurrency: z.string().trim().min(3).max(3).toLowerCase(),
-  exchangeRateMode: z.enum(['passthrough', 'fixed', 'auto']),
-  fixedExchangeRate: z.number().positive(),
-  rateMarkupPercent: z.number().min(0).max(50),
-  adaptivePricingEnabled: z.boolean(),
-  defaultPmcId: z.string().trim().nullable().optional(),
-  excludedPaymentMethodTypes: z.array(z.string().trim()),
-  expressCheckoutEnabled: z.boolean(),
-  billingAddressCollection: z.enum(['auto', 'required']),
-  automaticTaxEnabled: z.boolean(),
-  statementDescriptorSuffix: z.string().trim().max(22).nullable().optional(),
-  appearanceTheme: z.enum(['stripe', 'night', 'flat']),
-  accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default('#0f172a'),
-});
+export const stripeCustomerCreationSchema = z.enum(['if_required', 'always']);
+export const stripeCardThreeDSecureSchema = z.enum(['automatic', 'any', 'challenge']);
+export const stripeCardFundingTypeSchema = z.enum(['credit', 'debit', 'prepaid']);
+export const stripeCardBrandBlockSchema = z.enum([
+  'visa',
+  'mastercard',
+  'american_express',
+  'discover_global_network',
+]);
+
+export const stripeSettingsSchema = z
+  .object({
+    mode: z.enum(['test', 'live']),
+    testPublishableKey: z.string().trim().optional(),
+    testSecretKey: z.string().trim().optional(),
+    testWebhookSecret: z.string().trim().optional(),
+    livePublishableKey: z.string().trim().optional(),
+    liveSecretKey: z.string().trim().optional(),
+    liveWebhookSecret: z.string().trim().optional(),
+    inputCurrency: z.string().trim().min(3).max(3).toLowerCase(),
+    settlementCurrency: z.string().trim().min(3).max(3).toLowerCase(),
+    exchangeRateMode: z.enum(['passthrough', 'fixed', 'auto']),
+    fixedExchangeRate: z.number().positive(),
+    rateMarkupPercent: z.number().min(0).max(50),
+    adaptivePricingEnabled: z.boolean(),
+    defaultPmcId: z.string().trim().nullable().optional(),
+    excludedPaymentMethodTypes: z.array(z.string().trim()),
+    expressCheckoutEnabled: z.boolean(),
+    billingAddressCollection: z.enum(['auto', 'required']),
+    automaticTaxEnabled: z.boolean(),
+    statementDescriptorSuffix: z.string().trim().max(22).nullable().optional(),
+    appearanceTheme: z.enum(['stripe', 'night', 'flat']),
+    accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default('#0f172a'),
+    advancedFraudSignalsEnabled: z.boolean().default(true),
+    showFraudPrivacyNotice: z.boolean().default(true),
+    customerCreation: stripeCustomerCreationSchema.default('if_required'),
+    nameCollectionEnabled: z.boolean().default(false),
+    phoneNumberCollectionEnabled: z.boolean().default(false),
+    cardRequestThreeDSecure: stripeCardThreeDSecureSchema.default('automatic'),
+    cardFundingTypesBlocked: z.array(stripeCardFundingTypeSchema).default([]),
+    cardBrandsBlocked: z.array(stripeCardBrandBlockSchema).default([]),
+    holdNotifyOnRadarReview: z.boolean().default(false),
+    autoRefundOnEarlyFraudWarning: z.boolean().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (new Set(data.cardFundingTypesBlocked).size >= 3) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['cardFundingTypesBlocked'],
+        message: '不能同时屏蔽全部银行卡类型（信用卡/借记卡/预付卡）',
+      });
+    }
+    if (new Set(data.cardBrandsBlocked).size >= 4) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['cardBrandsBlocked'],
+        message: '不能同时屏蔽全部卡组织',
+      });
+    }
+  });
 
 export const channelMappingWriteSchema = z.object({
   epayType: z.string().trim().min(1).max(32),

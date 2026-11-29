@@ -12,8 +12,15 @@ interface DashboardData {
     configured: boolean;
     webhookConfigured: boolean;
     adaptivePricingEnabled: boolean;
+    advancedFraudSignalsEnabled: boolean;
     webhookUrl: string;
     lastWebhookAt: string | null;
+  };
+  radarAlerts: {
+    openReviews: number;
+    actionableEfws: number;
+    openDisputes: number;
+    highRiskOrders: number;
   };
   kpis: {
     todayVolume: number;
@@ -49,6 +56,12 @@ const data = ref<DashboardData | null>(null);
 const maxDailyVolume = computed(() => {
   const vals = data.value?.dailySeries.map((d) => d.volume) ?? [];
   return Math.max(1, ...vals);
+});
+
+const totalActiveRadarAlerts = computed(() => {
+  const alerts = data.value?.radarAlerts;
+  if (!alerts) return 0;
+  return alerts.openReviews + alerts.actionableEfws + alerts.openDisputes;
 });
 
 async function copyWebhookUrl() {
@@ -95,6 +108,29 @@ onMounted(async () => {
       <UiInfoBox v-if="!data.stripeStatus.configured || !data.stripeStatus.webhookConfigured" tone="warn">
         <span v-if="!data.stripeStatus.configured">尚未配置 Stripe API 密钥，请前往「Stripe 设置」完成配置。</span>
         <span v-else>尚未配置 Webhook 签名密钥，订单支付后需要通过 Stripe Webhook 自动入账并通知商户。</span>
+      </UiInfoBox>
+
+      <UiInfoBox v-if="totalActiveRadarAlerts > 0" tone="warn">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span>
+            当前有风控待办：
+            <template v-if="data.radarAlerts.openReviews > 0">
+              {{ data.radarAlerts.openReviews }} 笔待人工审核
+            </template>
+            <template v-if="data.radarAlerts.actionableEfws > 0">
+              <span v-if="data.radarAlerts.openReviews > 0"> · </span>{{ data.radarAlerts.actionableEfws }} 笔早期欺诈预警
+            </template>
+            <template v-if="data.radarAlerts.openDisputes > 0">
+              <span v-if="data.radarAlerts.openReviews > 0 || data.radarAlerts.actionableEfws > 0"> · </span>{{ data.radarAlerts.openDisputes }} 笔进行中争议
+            </template>
+          </span>
+          <RouterLink
+            :to="{ name: 'admin-orders', query: { risk: 'alerts' } }"
+            class="font-medium underline underline-offset-2 text-amber-900 dark:text-amber-200"
+          >
+            立即处理 →
+          </RouterLink>
+        </div>
       </UiInfoBox>
 
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -162,6 +198,12 @@ onMounted(async () => {
               <div class="flex justify-between gap-3">
                 <span class="text-zinc-500">动态货币</span>
                 <span>{{ data.stripeStatus.adaptivePricingEnabled ? '已开启' : '未开启' }}</span>
+              </div>
+              <div class="flex justify-between gap-3">
+                <span class="text-zinc-500">Radar 高级检测</span>
+                <span :class="data.stripeStatus.advancedFraudSignalsEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-400'">
+                  {{ data.stripeStatus.advancedFraudSignalsEnabled ? '已开启' : '未开启' }}
+                </span>
               </div>
               <div class="flex justify-between gap-3">
                 <span class="text-zinc-500 dark:text-zinc-400">Webhook 验签</span>
