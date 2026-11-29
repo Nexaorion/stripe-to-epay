@@ -413,7 +413,8 @@ describe('admin entry middleware rate limit and trusted proxy IP resolution', ()
 
   it('purges all expired probe buckets regardless of which key is requested next', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-11-29T12:00:00Z'));
+    const initialTime = new Date('2026-11-29T12:00:00Z');
+    vi.setSystemTime(initialTime);
     resetEntryProbeRateLimits();
 
     for (let i = 0; i < 5; i += 1) {
@@ -425,16 +426,20 @@ describe('admin entry middleware rate limit and trusted proxy IP resolution', ()
     // Requesting a completely different IP cleans expired entries too.
     expect(checkEntryProbeRateLimit('198.51.100.2', 5, 1000)).toBe(true);
 
-    // Rewind check: old key starts fresh with full limit.
+    // Rewind to initial timestamp: if client A's expired bucket were still retained, it would be blocked.
+    vi.setSystemTime(initialTime);
     for (let i = 0; i < 5; i += 1) {
       expect(checkEntryProbeRateLimit('198.51.100.1', 5, 1000)).toBe(true);
     }
+    expect(checkEntryProbeRateLimit('198.51.100.1', 5, 1000)).toBe(false);
   });
 
   it('uses connection peer for direct traffic and honors forwarded headers only from trusted proxies', async () => {
     const app = new Hono();
     app.get('/ip-direct', (c) => c.text(getClientIp(c, [])));
     app.get('/ip-trusted', (c) => c.text(getClientIp(c, ['10.0.0.0/8', 'loopback'])));
+    app.get('/ip-invalid-cidr', (c) => c.text(getClientIp(c, ['10.0.0.0/', '10.0.0.0/0x8', '10.0.0.0/ 8'])));
+    app.get('/ip-edge-cidr', (c) => c.text(getClientIp(c, ['0.0.0.0/0', '10.0.0.2/32'])));
 
     const spoofedDirectRes = await app.request(
       '/ip-direct',
@@ -449,6 +454,27 @@ describe('admin entry middleware rate limit and trusted proxy IP resolution', ()
       { incoming: { socket: { remoteAddress: '203.0.113.10', remotePort: 12345, remoteFamily: 'IPv4' } } },
     );
     expect(await untrustedProxyRes.text()).toBe('203.0.113.10');
+
+    const invalidCidrRes = await app.request(
+      '/ip-invalid-cidr',
+      { headers: { 'X-Forwarded-For': '1.2.3.4' } },
+      { incoming: { socket: { remoteAddress: '10.0.0.2', remotePort: 12345, remoteFamily: 'IPv4' } } },
+    );
+    expect(await invalidCidrRes.text()).toBe('10.0.0.2');
+
+    const edgeCidrZeroRes = await app.request(
+      '/ip-edge-cidr',
+      { headers: { 'X-Real-IP': '198.51.100.44' } },
+      { incoming: { socket: { remoteAddress: '203.0.113.10', remotePort: 12345, remoteFamily: 'IPv4' } } },
+    );
+    expect(await edgeCidrZeroRes.text()).toBe('198.51.100.44');
+
+    const edgeCidrExactRes = await app.request(
+      '/ip-edge-cidr',
+      { headers: { 'X-Real-IP': '198.51.100.55' } },
+      { incoming: { socket: { remoteAddress: '10.0.0.2', remotePort: 12345, remoteFamily: 'IPv4' } } },
+    );
+    expect(await edgeCidrExactRes.text()).toBe('198.51.100.55');
 
     const trustedXffRes = await app.request(
       '/ip-trusted',

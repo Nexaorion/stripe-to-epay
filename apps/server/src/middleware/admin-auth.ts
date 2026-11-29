@@ -18,6 +18,7 @@ export interface AdminContextVariables {
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 const entryProbeBuckets = new Map<string, { count: number; resetAt: number }>();
+let nextProbeBucketExpiry = Infinity;
 
 function normalizeIpAddress(raw: string | undefined): string {
   if (!raw) return '';
@@ -60,12 +61,16 @@ function buildTrustedProxyMatcher(entries: string[]): net.BlockList | null {
     const slashIdx = trimmed.indexOf('/');
     if (slashIdx > 0) {
       const addr = normalizeIpAddress(trimmed.slice(0, slashIdx));
-      const prefix = Number(trimmed.slice(slashIdx + 1));
+      const rawPrefix = trimmed.slice(slashIdx + 1);
+      if (!/^\d+$/.test(rawPrefix)) {
+        return;
+      }
+      const prefix = Number(rawPrefix);
       const kind = net.isIP(addr);
-      if (kind === 4 && Number.isInteger(prefix) && prefix >= 0 && prefix <= 32) {
+      if (kind === 4 && prefix >= 0 && prefix <= 32) {
         blockList.addSubnet(addr, prefix, 'ipv4');
         added = true;
-      } else if (kind === 6 && Number.isInteger(prefix) && prefix >= 0 && prefix <= 128) {
+      } else if (kind === 6 && prefix >= 0 && prefix <= 128) {
         blockList.addSubnet(addr, prefix, 'ipv6');
         added = true;
       }
@@ -124,14 +129,25 @@ export function isValidAdminEntry(candidate: string | undefined, configuredAdmin
 export function checkEntryProbeRateLimit(ip: string, limit = 30, windowMs = 5 * 60_000): boolean {
   const key = ip || 'unknown';
   const now = Date.now();
-  for (const [bucketKey, entry] of entryProbeBuckets) {
-    if (entry.resetAt <= now) {
-      entryProbeBuckets.delete(bucketKey);
+  if (now >= nextProbeBucketExpiry) {
+    let earliestExpiry = Infinity;
+    for (const [bucketKey, entry] of entryProbeBuckets) {
+      if (entry.resetAt <= now) {
+        entryProbeBuckets.delete(bucketKey);
+      } else if (entry.resetAt < earliestExpiry) {
+        earliestExpiry = entry.resetAt;
+      }
     }
+    nextProbeBucketExpiry = earliestExpiry;
   }
+
   const bucket = entryProbeBuckets.get(key);
-  if (!bucket) {
-    entryProbeBuckets.set(key, { count: 1, resetAt: now + windowMs });
+  if (!bucket || bucket.resetAt <= now) {
+    const resetAt = now + windowMs;
+    entryProbeBuckets.set(key, { count: 1, resetAt });
+    if (resetAt < nextProbeBucketExpiry) {
+      nextProbeBucketExpiry = resetAt;
+    }
     return true;
   }
   if (bucket.count >= limit) return false;
@@ -141,6 +157,7 @@ export function checkEntryProbeRateLimit(ip: string, limit = 30, windowMs = 5 * 
 
 export function resetEntryProbeRateLimits(): void {
   entryProbeBuckets.clear();
+  nextProbeBucketExpiry = Infinity;
 }
 
 export function createRequireAdminEntry(
